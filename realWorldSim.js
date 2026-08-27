@@ -431,12 +431,26 @@ class RealWorldSim {
         this.sun = new THREE.DirectionalLight(0xffffff, 1.5);
         this.sun.position.set(100, 200, 100);
         this.sun.castShadow = true;
-        this.sun.shadow.camera.left = -300;
-        this.sun.shadow.camera.right = 300;
-        this.sun.shadow.camera.top = 300;
-        this.sun.shadow.camera.bottom = -300;
-        this.sun.shadow.camera.far = 1200;
+        // La sombra cubre un cuadrado CHICO alrededor del jugador, no la arena
+        // entera. Antes eran 600x600 unidades sobre un mapa de 1024 pixeles: cada
+        // pixel de sombra cubria 58 cm, asi que las sombras salian dentadas Y
+        // costaban carisimo, porque para calcularlas hay que volver a dibujar
+        // todo lo que entra en ese cuadrado, en cada cuadro.
+        //
+        // Con 140x140 cada pixel cubre 14 cm -- cuatro veces mas nitido -- y en
+        // el recuadro entra una fraccion de los arboles. Lo que queda afuera no
+        // proyecta sombra, y a esa distancia no se nota: la niebla ya se lo come.
+        const S = 70;
+        this.sun.shadow.camera.left = -S;
+        this.sun.shadow.camera.right = S;
+        this.sun.shadow.camera.top = S;
+        this.sun.shadow.camera.bottom = -S;
+        this.sun.shadow.camera.near = 1;
+        this.sun.shadow.camera.far = 600;
         this.sun.shadow.mapSize.set(1024, 1024);
+        // Sin esto aparecen rayas en las superficies planas al achicar el area.
+        this.sun.shadow.bias = -0.0008;
+        this.sun.shadow.normalBias = 0.02;
         this.scene.add(this.sun);
 
         window.addEventListener('resize', () => {
@@ -1833,7 +1847,6 @@ class RealWorldSim {
         let hairColor = isFemale ? 0x2a1a0a : 0x1a1008;
         let pantColor = 0x4a3c2a;
 
-        // Apply customization if exists
         if (this.customColors) {
             if (this.customColors.skin) skinColor = new THREE.Color(this.customColors.skin);
             if (this.customColors.hair) hairColor = new THREE.Color(this.customColors.hair);
@@ -1841,84 +1854,150 @@ class RealWorldSim {
             if (this.customColors.pants) pantColor = new THREE.Color(this.customColors.pants);
         }
 
-        const mat = (c, r = 0.8) => new THREE.MeshStandardMaterial({
-            color: c,
-            roughness: r,
-            emissive: c,
-            emissiveIntensity: 0.15
+        // Sin emissive. El muñeco anterior se auto-iluminaba (emissiveIntensity
+        // 0.15 del mismo color), y eso es lo que lo hacia ver de plastico y lo
+        // dejaba plano de noche: una persona a oscuras se ve oscura.
+        const mat = (c, r = 0.85) => new THREE.MeshStandardMaterial({ color: c, roughness: r });
+        const piel = mat(skinColor, 0.7);
+        const ropa = mat(clothColor, 0.9);
+        const pantalon = mat(pantColor, 0.9);
+        const pelo = mat(hairColor, 1.0);
+
+        // Todo en espacio LOCAL, con los pies en y=0 y la cabeza terminando en
+        // y=1.0. Proporciones de persona y no de muñeco: la cabeza entra unas
+        // siete veces y media en el cuerpo. Antes entraba cinco, que es la
+        // proporcion de un dibujo animado.
+        const anchoHombro = isFemale ? 0.108 : 0.122;
+        const anchoCadera = isFemale ? 0.085 : 0.080;
+
+        // ── Piernas: articuladas en la CADERA ──────────────────────
+        // Cada pierna es un grupo cuyo origen esta en la cadera y la carne
+        // cuelga hacia abajo. Antes la pierna era una caja y el giro pasaba por
+        // su centro, asi que al caminar la pierna rotaba como una aguja de
+        // reloj clavada en la rodilla. Ahora pivotea donde pivotea una pierna.
+        const hacerPierna = (lado) => {
+            const grupo = new THREE.Group();
+            grupo.position.set(lado * anchoCadera, 0.525, 0);
+
+            const muslo = new THREE.Mesh(new THREE.CapsuleGeometry(0.058, 0.20, 4, 10), pantalon);
+            muslo.position.y = -0.12;
+            const pantorrilla = new THREE.Mesh(new THREE.CapsuleGeometry(0.048, 0.18, 4, 10), pantalon);
+            pantorrilla.position.y = -0.32;
+            grupo.add(muslo, pantorrilla);
+            return grupo;
+        };
+        const legL = hacerPierna(1);
+        const legR = hacerPierna(-1);
+
+        // ── Zapatos ───────────────────────────────────────────────
+        const shoeGeo = new THREE.CapsuleGeometry(0.045, 0.10, 3, 8);
+        const hacerZapato = (lado) => {
+            const z = new THREE.Mesh(shoeGeo, mat(0x24170d, 0.95));
+            z.rotation.x = Math.PI / 2;          // acostado, apuntando adelante
+            z.scale.set(1, 1, 0.75);
+            z.position.set(lado * anchoCadera, 0.045, 0.02);
+            return z;
+        };
+        const shoeL = hacerZapato(1);
+        const shoeR = hacerZapato(-1);
+
+        // ── Torso: pecho y cintura, no un ladrillo ────────────────
+        const torso = new THREE.Group();
+        torso.position.y = 0.525;
+
+        // La altura del pecho esta calculada, no tanteada: la capsula mide
+        // 0.055 de medio cilindro + 0.098 de casquete = 0.153 desde su centro.
+        // Puesta en 0.205 sobre una cadera en 0.525, termina en 0.883; la cabeza
+        // arranca en 0.885. Antes medía 0.173 y llegaba hasta 0.923, o sea que
+        // le tapaba el mentón: por eso la cabeza parecía hundida en los hombros.
+        const pecho = new THREE.Mesh(new THREE.CapsuleGeometry(0.098, 0.11, 5, 12), ropa);
+        pecho.position.y = 0.205;
+        pecho.scale.set(1.22, 1, 0.66);          // hombros anchos, cuerpo chato
+        const cintura = new THREE.Mesh(new THREE.CapsuleGeometry(0.070, 0.11, 4, 12), ropa);
+        cintura.position.y = 0.075;
+        cintura.scale.set(1.12, 1, 0.7);
+        torso.add(pecho, cintura);
+
+        // ── Brazos: articulados en el HOMBRO y pegados al cuerpo ──
+        // Antes colgaban a 0.34 del centro con un torso de medio ancho 0.25:
+        // flotaban separados, como los de un muñeco de palo.
+        const hacerBrazo = (lado) => {
+            const grupo = new THREE.Group();
+            grupo.position.set(lado * anchoHombro, 0.79, 0);
+
+            const superior = new THREE.Mesh(new THREE.CapsuleGeometry(0.038, 0.16, 4, 10), ropa);
+            superior.position.y = -0.10;
+            const antebrazo = new THREE.Mesh(new THREE.CapsuleGeometry(0.032, 0.16, 4, 10), piel);
+            antebrazo.position.y = -0.275;
+            const mano = new THREE.Mesh(new THREE.SphereGeometry(0.038, 8, 6), piel);
+            mano.position.y = -0.385;
+            mano.scale.set(1, 1.1, 0.7);
+            grupo.add(superior, antebrazo, mano);
+            return grupo;
+        };
+        const armL = hacerBrazo(1);
+        const armR = hacerBrazo(-1);
+
+        // ── Cuello y cabeza ───────────────────────────────────────
+        const cuello = new THREE.Mesh(new THREE.CapsuleGeometry(0.030, 0.075, 3, 8), piel);
+        cuello.position.y = 0.875;
+
+        const head = new THREE.Group();
+        head.position.y = 0.965;
+        const craneo = new THREE.Mesh(new THREE.SphereGeometry(0.077, 16, 12), piel);
+        craneo.scale.set(0.92, 1.05, 0.95);      // no es una pelota perfecta
+        const menton = new THREE.Mesh(new THREE.SphereGeometry(0.055, 12, 10), piel);
+        menton.position.set(0, -0.035, 0.012);
+        menton.scale.set(0.95, 0.85, 1.0);
+        const nariz = new THREE.Mesh(new THREE.ConeGeometry(0.016, 0.035, 6), piel);
+        nariz.rotation.x = Math.PI / 2;
+        nariz.position.set(0, -0.005, 0.072);
+        head.add(craneo, menton, nariz);
+
+        // Ojos: esferas hundidas en la cara, con iris
+        const ojoBlanco = new THREE.MeshStandardMaterial({ color: 0xf2ece4, roughness: 0.35 });
+        const iris = new THREE.MeshStandardMaterial({ color: 0x2a1a10, roughness: 0.3 });
+        [-1, 1].forEach(lado => {
+            const ojo = new THREE.Mesh(new THREE.SphereGeometry(0.016, 8, 6), ojoBlanco);
+            ojo.position.set(lado * 0.028, 0.012, 0.062);
+            const pupila = new THREE.Mesh(new THREE.SphereGeometry(0.009, 6, 5), iris);
+            pupila.position.set(lado * 0.028, 0.012, 0.072);
+            head.add(ojo, pupila);
         });
 
-        // All parts in LOCAL space:
-        //   y=0.00 → bottom of shoes (feet)
-        //   y=1.00 → top of head
-        // The group is then scaled so the final world height = player.height (1.7 units)
-
-        // Shoes   (0.00 → 0.07)
-        const shoeGeo = new THREE.BoxGeometry(0.22, 0.07, 0.28);
-        const shoeL = new THREE.Mesh(shoeGeo, mat(0x1a1008));
-        shoeL.position.set(0.14, 0.035, 0.02);
-        const shoeR = new THREE.Mesh(shoeGeo, mat(0x1a1008));
-        shoeR.position.set(-0.14, 0.035, 0.02);
-
-        // Legs    (0.07 → 0.43)
-        const legGeo = new THREE.BoxGeometry(0.17, 0.36, 0.17);
-        const legL = new THREE.Mesh(legGeo, mat(pantColor));
-        legL.position.set(0.14, 0.25, 0);
-        const legR = new THREE.Mesh(legGeo, mat(pantColor));
-        legR.position.set(-0.14, 0.25, 0);
-
-        // Torso   (0.43 → 0.77)
-        const torso = new THREE.Mesh(new THREE.BoxGeometry(0.50, 0.34, 0.24), mat(clothColor));
-        torso.position.y = 0.60;
-
-        // Arms    (beside torso, 0.45 → 0.75)
-        const armGeo = new THREE.BoxGeometry(0.14, 0.30, 0.14);
-        const armL = new THREE.Mesh(armGeo, mat(clothColor));
-        armL.position.set(0.34, 0.60, 0);
-        const armR = new THREE.Mesh(armGeo, mat(clothColor));
-        armR.position.set(-0.34, 0.60, 0);
-
-        // Head    (0.77 → 0.97)
-        const head = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.20, 0.28), mat(skinColor));
-        head.position.y = 0.87;
-
-        // Hair    (top of head)
-        const hairH = isFemale ? 0.10 : 0.05;
-        const hair = new THREE.Mesh(new THREE.BoxGeometry(0.34, hairH, 0.30), mat(hairColor));
-        hair.position.y = 0.97 + hairH / 2;
+        // ── Pelo: una capa que sigue el craneo ────────────────────
+        const hair = new THREE.Group();
+        hair.position.y = 0.965;
+        // 0.44 y no 0.62: con 0.62 el pelo bajaba hasta los ojos y parecia un
+        // casco puesto. Frenando antes queda la linea del pelo donde va.
+        const casco = new THREE.Mesh(new THREE.SphereGeometry(0.082, 16, 12,
+            0, Math.PI * 2, 0, Math.PI * 0.44), pelo);
+        casco.scale.set(0.95, 1.04, 0.98);
+        casco.position.y = 0.006;
+        hair.add(casco);
         if (isFemale) {
-            const tail = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.02, 0.22, 6), mat(hairColor));
-            tail.position.set(0, 0.85, -0.17);
-            tail.rotation.x = 0.5;
-            g.add(tail);
+            const melena = new THREE.Mesh(new THREE.CapsuleGeometry(0.045, 0.13, 4, 10), pelo);
+            melena.position.set(0, -0.10, -0.055);
+            melena.scale.set(1.1, 1, 0.7);
+            hair.add(melena);
+            const trenza = new THREE.Mesh(new THREE.CapsuleGeometry(0.022, 0.16, 3, 8), pelo);
+            trenza.position.set(0, -0.20, -0.085);
+            trenza.rotation.x = -0.25;
+            hair.add(trenza);
         }
 
-        // Face Features: Eyes and Mouth
-        const eyeGeo = new THREE.BoxGeometry(0.06, 0.04, 0.05);
-        const eyeMat = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 1 });
-        const eyeL = new THREE.Mesh(eyeGeo, eyeMat);
-        eyeL.position.set(0.08, 0.90, 0.13);
-        const eyeR = new THREE.Mesh(eyeGeo, eyeMat);
-        eyeR.position.set(-0.08, 0.90, 0.13);
+        g.add(torso, cuello, head, hair, legL, legR, shoeL, shoeR, armL, armR);
 
-        const mouthGeo = new THREE.BoxGeometry(0.12, 0.02, 0.05);
-        const mouthMat = new THREE.MeshStandardMaterial({ color: 0x331111, roughness: 1 });
-        const mouth = new THREE.Mesh(mouthGeo, mouthMat);
-        mouth.position.set(0, 0.82, 0.13);
-
-        g.add(torso, head, hair, legL, legR, shoeL, shoeR, armL, armR, eyeL, eyeR, mouth);
-
-        // ── Name Tag ─────────────────────────────
         const nameTag = this.createNameTag(this.playerName);
-        nameTag.position.y = 1.25; // Slightly higher above the head
+        nameTag.position.y = 1.18;
         g.add(nameTag);
 
-        // Local height ≈ 1.0 unit (feet at y=0, head-top at y≈1.0)
-        // Scale so world height = player.height = 1.7
-        g.scale.set(1.5, 1.7, 1.5);
+        // Escala UNIFORME. Antes era (1.5, 1.7, 1.5): el muñeco salia un 15% mas
+        // ancho de lo que le corresponde a su altura, y eso solo ya lo hacia ver
+        // achaparrado, con piezas redondas o cuadradas.
+        g.scale.setScalar(1.7);
 
-        // Store references for animation
-        this.meshParts = { torso, head, hair, legL, legR, armL, armR, shoeL, shoeR, nameTag };
+        this.meshParts = { torso, head, hair, legL, legR, armL, armR, shoeL, shoeR, nameTag, cuello };
 
         this.playerMesh = g;
         this.playerMesh.visible = false;
@@ -1933,6 +2012,12 @@ class RealWorldSim {
         if (!this.playerMesh || !this.playerMesh.visible) return;
         const p = this.meshParts;
         if (!p.legL) return;
+
+        // Las alturas de reposo de cada pieza, escritas UNA vez. Antes estaban
+        // sueltas por el animador (0.60 el torso, 0.87 la cabeza) y tenian que
+        // coincidir de memoria con las que usaba el constructor: cambiar las
+        // proporciones del muñeco en un lado lo desarmaba en el otro.
+        const ALTURA = { cadera: 0.525, torso: 0.525, cuello: 0.875, cabeza: 0.965, zapato: 0.045 };
 
         // Transition Swimming State (Smooth rotation to horizontal)
         const swimSpeed = 10 * dt;
@@ -1965,8 +2050,17 @@ class RealWorldSim {
             p.legL.rotation.x = Math.sin(crawlCycle * 2) * 0.3;
             p.legR.rotation.x = Math.sin(crawlCycle * 2 + Math.PI) * 0.3;
 
-            p.torso.position.y = 0.6;
-            p.head.position.y = 0.87;
+            p.torso.position.y = ALTURA.torso;
+            p.head.position.y = ALTURA.cabeza;
+            p.hair.position.y = ALTURA.cabeza;
+            if (p.cuello) p.cuello.position.y = ALTURA.cuello;
+            // Las caderas tambien vuelven a su lugar. Si no, entrando al agua
+            // agachado quedaban abajo para siempre: el cuerpo se estiraba y las
+            // piernas le salian del medio del torso.
+            p.legL.position.y = ALTURA.cadera;
+            p.legR.position.y = ALTURA.cadera;
+            p.shoeL.position.y = ALTURA.zapato;
+            p.shoeR.position.y = ALTURA.zapato;
         } else {
             const legSwing = swing * (isSprinting ? 0.55 : (isCrouching ? 0.30 : 0.42));
             const armSwing = swing * (isSprinting ? 0.50 : (isCrouching ? 0.18 : 0.35));
@@ -1974,24 +2068,32 @@ class RealWorldSim {
             p.legL.rotation.x = legSwing;
             p.legR.rotation.x = -legSwing;
 
-            const legTargetY = isCrouching ? 0.14 : 0.25;
-            p.legL.position.y += (legTargetY - p.legL.position.y) * 0.2;
-            p.legR.position.y += (legTargetY - p.legR.position.y) * 0.2;
-            const shoeTargetY = isCrouching ? 0.025 : 0.035;
-            p.shoeL.position.y += (shoeTargetY - p.shoeL.position.y) * 0.2;
-            p.shoeR.position.y += (shoeTargetY - p.shoeR.position.y) * 0.2;
+            // Agachado baja TODO el cuerpo y las caderas con el. Antes bajaba
+            // solo las piernas y los zapatos, cada uno por su cuenta, asi que
+            // al agacharse el muñeco se desarmaba en piezas sueltas.
+            const bajada = isCrouching ? 0.10 : 0;
+            const caderaY = ALTURA.cadera - bajada;
+            p.legL.position.y += (caderaY - p.legL.position.y) * 0.2;
+            p.legR.position.y += (caderaY - p.legR.position.y) * 0.2;
+            p.shoeL.position.y += (ALTURA.zapato - p.shoeL.position.y) * 0.2;
+            p.shoeR.position.y += (ALTURA.zapato - p.shoeR.position.y) * 0.2;
 
             p.armL.rotation.x = -armSwing;
             p.armR.rotation.x = armSwing;
 
             const bob = Math.abs(swing) * (isSprinting ? 0.012 : (isMoving ? 0.005 : 0));
-            p.torso.position.y = 0.60 + bob;
-            p.head.position.y = 0.87 + bob;
+            p.torso.position.y = ALTURA.torso - bajada + bob;
+            p.head.position.y = ALTURA.cabeza - bajada + bob;
+            p.hair.position.y = ALTURA.cabeza - bajada + bob;
+            if (p.cuello) p.cuello.position.y = ALTURA.cuello - bajada + bob;
         }
 
         p.torso.rotation.x = 0;
         p.head.rotation.x = 0;
-        this.playerMesh.scale.set(1.5, 1.7, 1.5);
+        // Escala uniforme. Esta linea ponia (1.5, 1.7, 1.5) en CADA cuadro:
+        // ensanchaba al muñeco un 15% respecto de su altura y deshacia
+        // cualquier arreglo hecho al construirlo, un cuadro despues.
+        this.playerMesh.scale.setScalar(1.7);
     }
     // ─────────────────────────────────────────────
     // SPATIAL HASH
@@ -2425,7 +2527,7 @@ class RealWorldSim {
                 pineLeavesInst.setMatrixAt(pine, dummy.matrix);
                 pine++;
             } else {
-                h = 1.0 + Math.random() * 6.0;
+                h = 5.0 + Math.random() * 10.0;
                 dummy.position.set(x, h / 2, z); dummy.scale.set(1, h, 1); dummy.rotation.set(0, 0, 0); dummy.updateMatrix();
                 trunkInst.setMatrixAt(reg, dummy.matrix);
                 dummy.position.set(x, h + 4, z); dummy.scale.set(1, 1, 1); dummy.updateMatrix();
@@ -2444,15 +2546,21 @@ class RealWorldSim {
     // ─────────────────────────────────────────────
     createEnvironmentDetails(barkTex) {
         // Bushes: spheres of different sizes and greens
-        const bushCount = 1800;
+        const bushCount = 4000;
         const bushGeo = new THREE.SphereGeometry(1, 8, 8);
         const bushColors = [0x224411, 0x11330a, 0x334a1a];
 
         // Since different colors, we split bushes into 3 InstancedMeshes
-        const bushInsts = bushColors.map(c => new THREE.InstancedMesh(bushGeo, new THREE.MeshStandardMaterial({ color: c, roughness: 1 }), bushCount / 3));
+        const bushInsts = bushColors.map(c => new THREE.InstancedMesh(bushGeo, new THREE.MeshStandardMaterial({ color: c, roughness: 1 }), Math.floor(bushCount / 3)));
+
+        // Flowers
+        const flowerCount = 3000;
+        const flowerGeo = new THREE.DodecahedronGeometry(0.3, 0);
+        const flowerColors = [0xff2255, 0xffbb00, 0x55aaff, 0xdd55ff];
+        const flowerInsts = flowerColors.map(c => new THREE.InstancedMesh(flowerGeo, new THREE.MeshStandardMaterial({ color: c, roughness: 0.8 }), Math.floor(flowerCount / 4)));
 
         // Twigs: small cylinders
-        const twigCount = 1200;
+        const twigCount = 1500;
         const twigGeo = new THREE.CylinderGeometry(0.04, 0.04, 1, 6);
         const twigInst = new THREE.InstancedMesh(twigGeo, new THREE.MeshStandardMaterial({ color: 0x4a3a2a, roughness: 1 }), twigCount);
 
@@ -2460,7 +2568,7 @@ class RealWorldSim {
 
         // Place Bushes
         for (let i = 0; i < 3; i++) {
-            for (let j = 0; j < bushCount / 3; j++) {
+            for (let j = 0; j < Math.floor(bushCount / 3); j++) {
                 const angle = Math.random() * Math.PI * 2;
                 const dist = 30 + Math.random() * (this.arenaRadius - 60);
                 const x = Math.cos(angle) * dist, z = Math.sin(angle) * dist;
@@ -2475,6 +2583,25 @@ class RealWorldSim {
                 bushInsts[i].setMatrixAt(j, dummy.matrix);
             }
             this.scene.add(bushInsts[i]);
+        }
+
+        // Place Flowers
+        for (let i = 0; i < 4; i++) {
+            for (let j = 0; j < Math.floor(flowerCount / 4); j++) {
+                const angle = Math.random() * Math.PI * 2;
+                const dist = 30 + Math.random() * (this.arenaRadius - 60);
+                const x = Math.cos(angle) * dist, z = Math.sin(angle) * dist;
+                const riverZ = Math.sin(x / 150) * 120 + 350;
+                if (Math.abs(z - riverZ) < 45) { j--; continue; }
+
+                const s = 0.4 + Math.random() * 0.4;
+                dummy.position.set(x, 0.1, z);
+                dummy.scale.set(s, s, s);
+                dummy.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI);
+                dummy.updateMatrix();
+                flowerInsts[i].setMatrixAt(j, dummy.matrix);
+            }
+            this.scene.add(flowerInsts[i]);
         }
 
         // Place Twigs
@@ -3030,7 +3157,19 @@ class RealWorldSim {
         const radius = 600;
         const sunX = Math.cos(angle) * radius;
         const sunY = Math.sin(angle) * radius;
-        this.sun.position.set(sunX, sunY, 150);
+
+        // La luz VIAJA CON EL JUGADOR. Antes estaba clavada en un punto fijo del
+        // mundo mientras su objetivo seguia al jugador, asi que al alejarse del
+        // centro la sombra se proyectaba desde cada vez mas lejos y habia que
+        // abarcar la arena entera para no dejarlo afuera. Poniendola siempre a
+        // 250 unidades del jugador, en la DIRECCION del sol, la sombra sale
+        // igual (la direccion es lo que se ve) y el recuadro puede ser chico.
+        const dx = sunX, dy = sunY, dz = 150;
+        const largo = Math.hypot(dx, dy, dz) || 1;
+        const px = this.player ? this.player.position.x : 0;
+        const pz = this.player ? this.player.position.z : 0;
+        const D = 250;
+        this.sun.position.set(px + (dx / largo) * D, (dy / largo) * D, pz + (dz / largo) * D);
 
         // Intensity
         const dayFactor = Math.max(0, Math.sin(angle)); // 1 at noon, 0 at night
