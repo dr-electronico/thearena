@@ -126,7 +126,14 @@ class RealWorldSim {
         this.footstepTime = 0;
 
         // Day/Night Cycle
-        this.dayCycleTime = 0;
+        // Arranca de MAÑANA, no en la oscuridad.
+        //
+        // Con 0 el ciclo empieza justo en el punto en que el sol esta bajo el
+        // horizonte: se entraba a la arena de noche cerrada, sin ver un arbol, y
+        // parecia que el juego no habia cargado. Con 45 de 240 el sol esta alto
+        // pero no a plomo, que es cuando mejor se ven los relieves y las
+        // sombras tienen direccion.
+        this.dayCycleTime = 45;
         this.totalCycleDuration = 240; // 4 minutes total (2 min day / 2 min night)
         this.ambientLight = null;
         this.hemiLight = null;
@@ -406,8 +413,45 @@ class RealWorldSim {
     // ─────────────────────────────────────────────
     setupScene() {
         this.scene = new THREE.Scene();
-        this.scene.background = new THREE.Color(0x87ceeb);
-        this.scene.fog = new THREE.FogExp2(0x87ceeb, 0.004);
+        // El cielo ya no es un color plano: es un domo con degradado del
+        // horizonte al cenit. Un color plano no tiene horizonte, y sin horizonte
+        // el mundo no tiene profundidad -- el fondo se lee como una pared.
+        // Cuesta un triangulo grande y nada mas: no tiene luces ni sombras.
+        this.skyColors = {
+            cenit: new THREE.Color(0x2b6cb8),
+            horizonte: new THREE.Color(0xbcd8ee),
+        };
+        const skyGeo = new THREE.SphereGeometry(1400, 24, 14);
+        const skyMat = new THREE.ShaderMaterial({
+            side: THREE.BackSide,
+            depthWrite: false,
+            fog: false,
+            uniforms: {
+                cenit: { value: this.skyColors.cenit },
+                horizonte: { value: this.skyColors.horizonte },
+            },
+            vertexShader: `
+                varying float alturaMundo;
+                void main() {
+                    vec4 p = modelMatrix * vec4(position, 1.0);
+                    alturaMundo = normalize(p.xyz).y;
+                    gl_Position = projectionMatrix * viewMatrix * p;
+                }`,
+            fragmentShader: `
+                uniform vec3 cenit;
+                uniform vec3 horizonte;
+                varying float alturaMundo;
+                void main() {
+                    // pow() concentra el degradado cerca del horizonte, que es
+                    // como se ve un cielo de verdad: arriba cambia poco.
+                    float t = pow(clamp(alturaMundo, 0.0, 1.0), 0.42);
+                    gl_FragColor = vec4(mix(horizonte, cenit, t), 1.0);
+                }`,
+        });
+        this.skyDome = new THREE.Mesh(skyGeo, skyMat);
+        this.skyDome.frustumCulled = false;
+        this.scene.add(this.skyDome);
+        this.scene.fog = new THREE.FogExp2(0xbcd8ee, 0.0032);
 
         this.camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 2000);
         this.scene.add(this.camera); // required so camera children (held weapon) render
@@ -416,16 +460,48 @@ class RealWorldSim {
         this.renderer.setSize(window.innerWidth, window.innerHeight);
         this.renderer.setPixelRatio(1);
         this.renderer.shadowMap.enabled = true;
-        this.renderer.shadowMap.type = THREE.BasicShadowMap;
+        // Sombras suaves en vez de las mas duras que hay. BasicShadowMap dibuja
+        // el borde de un solo salto: dentado, y delata que es un mapa. PCFSoft
+        // promedia unas muestras alrededor y el borde se difumina, que es lo que
+        // hace una sombra de verdad. Se puede pagar ahora: el recuadro de sombra
+        // pasa de cubrir 600x600 unidades a 140x140.
+        this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+        // Tono filmico. Sin esto, todo lo que pasa de blanco se recorta de golpe
+        // y los colores salen planos, de dibujo. ACES es la curva que usa el
+        // cine: comprime las luces altas en vez de cortarlas, asi el sol puede
+        // ser brillante sin quemar la escena, y las sombras conservan color.
+        this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        this.renderer.toneMappingExposure = 1.15;
 
         const container = document.getElementById('gameContainer') || document.body;
         container.appendChild(this.renderer.domElement);
 
+        // Un entorno para que los metales tengan QUE reflejar.
+        //
+        // Un material metalico casi no tiene color propio: lo que se ve en el es
+        // el reflejo de lo que lo rodea. Sin entorno no hay reflejo, y el metal
+        // sale NEGRO -- por eso la cornucopia y las armas eran manchas oscuras
+        // con forma. Se fotografia el domo del cielo en un cubo chico y se usa
+        // como entorno de toda la escena.
+        //
+        // 64 pixeles por cara alcanza de sobra: es un reflejo difuso sobre
+        // superficies curvas, no un espejo, y ocupa nada de memoria.
+        this.cubeRT = new THREE.WebGLCubeRenderTarget(64);
+        this.cubeCam = new THREE.CubeCamera(1, 2000, this.cubeRT);
+        this.scene.add(this.cubeCam);
+        this.envAcum = 99;   // fuerza la primera captura enseguida
+
         // Lighting
-        this.ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+        // Menos luz ambiente (era 0.6). La ambiente ilumina todo por igual desde
+        // todas partes: mucha ambiente aplana el relieve y borra las sombras
+        // propias. Bajandola, el sol y la hemisferica hacen el volumen.
+        this.ambientLight = new THREE.AmbientLight(0xffffff, 0.32);
         this.scene.add(this.ambientLight);
 
-        this.hemiLight = new THREE.HemisphereLight(0x87ceeb, 0x3d4d1f, 0.6);
+        // Hemisferica: cielo arriba, rebote de la tierra abajo. Es la que da el
+        // relleno azulado en las zonas de sombra, que es lo que se ve afuera.
+        this.hemiLight = new THREE.HemisphereLight(0xbcd8ee, 0x4a5a2a, 0.75);
         this.scene.add(this.hemiLight);
 
         this.sun = new THREE.DirectionalLight(0xffffff, 1.5);
@@ -3190,10 +3266,52 @@ class RealWorldSim {
         const sunSetColor = new THREE.Color(0xff7744);
         currentSky.lerp(sunSetColor, sunsetFactor * 0.4 * dayFactor);
 
-        this.scene.background = currentSky;
+        // El cielo ahora es el domo, no un color de fondo. Se le pintan las dos
+        // puntas del degradado: el horizonte con el color de la hora, y el cenit
+        // mas oscuro y saturado, que es lo que hace que el cielo tenga fondo.
+        if (this.skyColors) {
+            this.skyColors.horizonte.copy(currentSky);
+            this.skyColors.cenit.copy(currentSky)
+                .lerp(new THREE.Color(0x1b4c96), 0.55 * dayFactor + 0.25);
+        }
+
+        // El reflejo del cielo se vuelve a tomar cada tanto, no en cada cuadro:
+        // el cielo cambia despacio con la hora, y fotografiar seis caras por
+        // cuadro seria pagar seis dibujados de mas para algo que casi no se
+        // mueve. Cada dos segundos el cambio no se percibe.
+        if (this.cubeCam) {
+            this.envAcum = (this.envAcum || 0) + dt;
+            if (this.envAcum > 2) {
+                this.envAcum = 0;
+                // Solo el cielo entra en el reflejo: el resto se apaga un
+                // instante. Si no, cada arbol cercano se copiaria en el metal.
+                const visibles = [];
+                this.scene.children.forEach(o => {
+                    if (o !== this.skyDome && o !== this.cubeCam && o.visible) {
+                        visibles.push(o); o.visible = false;
+                    }
+                });
+                if (this.player) this.cubeCam.position.set(this.player.position.x, 20, this.player.position.z);
+                this.cubeCam.update(this.renderer, this.scene);
+                visibles.forEach(o => { o.visible = true; });
+                this.scene.environment = this.cubeRT.texture;
+            }
+        }
+
+        // El domo viaja con el jugador. Quieto en el origen, caminando 600
+        // unidades hasta el borde de la arena el horizonte se le iria de lado y
+        // el cielo quedaria torcido.
+        if (this.skyDome && this.player) {
+            this.skyDome.position.set(this.player.position.x, 0, this.player.position.z);
+        }
+
         if (this.scene.fog) {
-            this.scene.fog.color = currentSky;
-            this.scene.fog.density = 0.003 + (1 - dayFactor) * 0.004;
+            // La niebla toma el color del HORIZONTE, no el del cielo entero: es
+            // lo que hace que lo lejano se funda con el fondo en vez de
+            // recortarse contra el. Y de noche cierra mas, que es cuando la
+            // distancia deberia dar miedo.
+            this.scene.fog.color.copy(currentSky);
+            this.scene.fog.density = 0.0026 + (1 - dayFactor) * 0.0042;
         }
     }
 
