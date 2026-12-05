@@ -1,0 +1,9 @@
+# La clave de Supabase: con ella se puede borrar la base entera
+supabase.json
+# Registros, la copia con sondas del banco de pruebas y la direccion publica
+*.log
+_prueba.html
+url_juego.txt
+__pycache__/
+.vercel
+.env*

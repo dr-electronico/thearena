@@ -4,6 +4,7 @@
 <head>
     <meta charset="UTF-8" />
     <title>Hunger Games: The Arena</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20viewBox%3D%270%200%2032%2032%27%3E%3Crect%20width%3D%2732%27%20height%3D%2732%27%20rx%3D%277%27%20fill%3D%27%2314100c%27%2F%3E%3Cpath%20d%3D%27M8.5%2023.5%20L20.5%2011.5%27%20stroke%3D%27%23e0a92e%27%20stroke-width%3D%273.4%27%20stroke-linecap%3D%27round%27%2F%3E%3Cpath%20d%3D%27M25.5%206.5%20L17.2%209.2%20L22.8%2014.8%20Z%27%20fill%3D%27%23e0a92e%27%2F%3E%3Cpath%20d%3D%27M6.5%2019%20L13%2025.5%27%20stroke%3D%27%23e74c3c%27%20stroke-width%3D%272.6%27%20stroke-linecap%3D%27round%27%2F%3E%3C%2Fsvg%3E">
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link
         href="https://fonts.googleapis.com/css2?family=Cinzel:wght@700;900&family=Inter:wght@400;600&family=Outfit:wght@400;700&display=swap"
@@ -414,6 +415,30 @@
         }
 
         /* Camera badge */
+        #botones-partida {
+            position: fixed;
+            top: 16px;
+            left: 16px;
+            z-index: 60;
+            display: none;
+            gap: 8px;
+        }
+
+        #botones-partida button {
+            background: rgba(0, 0, 0, 0.6);
+            border: 1px solid rgba(255, 255, 255, 0.18);
+            color: rgba(255, 255, 255, 0.82);
+            border-radius: 20px;
+            padding: 7px 14px;
+            font: 600 12px Inter, system-ui, sans-serif;
+            letter-spacing: .08em;
+            cursor: pointer;
+            backdrop-filter: blur(6px);
+        }
+
+        #botones-partida button:hover { border-color: #e74c3c; color: #fff; }
+        #botones-partida button.apagado { color: #e74c3c; }
+
         #camBadge {
             position: fixed;
             bottom: 24px;
@@ -887,6 +912,32 @@
             text-align: center;
         }
 
+        /* Con el nombre ya guardado el campo se muestra cerrado: se cambia solo
+           si se pide, para no tener que volver a escribirlo cada vez. */
+        #player-name-input.guardado {
+            border-color: rgba(243, 156, 18, 0.35);
+            cursor: default;
+            opacity: 0.95;
+        }
+
+        #nombre-guardado {
+            display: none;
+            margin-top: 8px;
+            font-size: 0.8rem;
+            color: rgba(255, 255, 255, 0.45);
+            letter-spacing: 0.04em;
+        }
+
+        #nombre-guardado button {
+            background: none;
+            border: 0;
+            color: #f39c12;
+            font-family: 'Outfit', sans-serif;
+            font-size: 0.8rem;
+            cursor: pointer;
+            padding: 2px 4px;
+        }
+
         #player-name-input:focus {
             border-color: #f39c12;
             background: rgba(0, 0, 0, 0.6);
@@ -1067,6 +1118,14 @@
             opacity: 1;
         }
 
+        .modos-arena { flex-wrap: wrap; justify-content: center; max-width: 1100px; }
+        .modos-arena .mode-card { min-width: 200px; max-width: 210px; height: auto; min-height: 290px; padding-left: 14px; padding-right: 14px; overflow: visible; }
+        .modos-arena .mode-name { font-size: 19px; letter-spacing: 1px; word-break: normal; }
+        .modos-arena .mode-desc { font-size: 13px; }
+        .con-bots { margin-top: 10px; font-size: 12px; color: rgba(255,255,255,.75); display: flex; gap: 6px; align-items: center; cursor: pointer; }
+        #estado-conexion { margin-top: 18px; min-height: 20px; font-size: 14px; color: #f39c12; text-align: center; }
+        .friend-status.online { color: #2ecc71; } .friend-status.offline { color: rgba(255,255,255,.35); }
+
         .badge-limited {
             position: absolute;
             top: 20px;
@@ -1086,8 +1145,8 @@
             display: flex;
             gap: 20px;
             width: 95%;
-            max-width: 800px;
-            height: 380px;
+            max-width: 900px;
+            height: 480px;
             margin-top: 15px;
             align-items: stretch;
             justify-content: center;
@@ -1112,7 +1171,7 @@
         }
 
         .controls-pane {
-            width: 220px;
+            width: 320px;
             background: rgba(255, 255, 255, 0.02);
             border-radius: 12px;
             padding: 15px;
@@ -1150,6 +1209,16 @@
         .color-swatch:hover {
             transform: scale(1.1);
         }
+
+        .chips { display: flex; flex-wrap: wrap; gap: 5px; }
+        .chip {
+            font: 600 11px Inter, system-ui, sans-serif; color: rgba(255,255,255,.75); cursor: pointer;
+            background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.12);
+            border-radius: 14px; padding: 5px 10px; transition: all .15s;
+        }
+        .chip:hover { border-color: rgba(243,156,18,.6); color: #fff; }
+        .chip.active { background: rgba(231,76,60,.25); border-color: #e74c3c; color: #fff; }
+        .azar-personaje { width: 100%; }
 
         .color-swatch.active {
             border-color: #fff;
@@ -1249,6 +1318,7 @@
             <div class="logo-subtitle">Districts United</div>
             <h1>THE <span>ARENA</span></h1>
             <div class="tagline">May the odds be ever in your favor</div>
+            <p class="lau-creditos" data-lau-juego="the-arena">Creado por <b>Lautaro Anriquez</b><span class="lau-veces"></span></p>
             <div class="sep"></div>
 
             <button class="btn-main-menu" id="global-customize-btn" onclick="openCustomizer()">
@@ -1260,7 +1330,11 @@
                 <div class="step-label">Step 1 — Choose your tribute</div>
 
                 <div class="name-input-wrap">
-                    <input type="text" id="player-name-input" placeholder="Enter your name, tribute..." maxlength="20">
+                    <input type="text" id="player-name-input" placeholder="Enter your name, tribute..." maxlength="16">
+                    <div id="nombre-guardado">
+                        Tu nombre queda guardado.
+                        <button type="button" onclick="cambiarNombre()">✏️ Cambiar</button>
+                    </div>
                 </div>
 
                 <div class="char-cards">
@@ -1305,22 +1379,15 @@
                     </div>
 
                     <div class="controls-pane">
-                        <div class="control-group">
-                            <h3>Piel</h3>
-                            <div class="color-grid" id="grid-skin"></div>
-                        </div>
-                        <div class="control-group">
-                            <h3>Pelo</h3>
-                            <div class="color-grid" id="grid-hair"></div>
-                        </div>
-                        <div class="control-group">
-                            <h3>Ropa</h3>
-                            <div class="color-grid" id="grid-clothes"></div>
-                        </div>
-                        <div class="control-group">
-                            <h3>Pantalones</h3>
-                            <div class="color-grid" id="grid-pants"></div>
-                        </div>
+                        <div id="opciones-personaje"></div>
+                        <div class="control-group"><h3>Piel</h3><div class="color-grid" id="grid-skin"></div></div>
+                        <div class="control-group"><h3>Pelo y barba</h3><div class="color-grid" id="grid-hair"></div></div>
+                        <div class="control-group"><h3>Ojos</h3><div class="color-grid" id="grid-eyes"></div></div>
+                        <div class="control-group"><h3>Ropa</h3><div class="color-grid" id="grid-clothes"></div></div>
+                        <div class="control-group"><h3>Pantalones</h3><div class="color-grid" id="grid-pants"></div></div>
+                        <div class="control-group"><h3>Botas</h3><div class="color-grid" id="grid-boots"></div></div>
+                        <div class="control-group"><h3>Capa y bufanda</h3><div class="color-grid" id="grid-capa"></div></div>
+                        <button class="chip azar-personaje" onclick="personajeAlAzar()">🎲 Al azar</button>
                     </div>
                 </div>
 
@@ -1332,22 +1399,35 @@
             <div class="step" id="step2">
                 <div class="step-label">Step 2 — Select Game Mode</div>
 
-                <div class="mode-cards">
-                    <div class="mode-card online" onclick="finalStart()">
+                <div class="mode-cards modos-arena">
+                    <div class="mode-card online" onclick="finalStart('online')">
                         <span class="mode-icon">🌐</span>
-                        <span class="mode-name">Online Play</span>
-                        <span class="mode-desc">Enter the simulation and compete for survival in the global
-                            arena.</span>
+                        <span class="mode-name">Batalla online</span>
+                        <span class="mode-desc">Solo personas, sin bots. La ronda arranca cuando hay dos.</span>
                     </div>
-
-                    <div class="mode-card local"
-                        onclick="alert('Local Play is coming soon! For now, please use Online Play.')">
-                        <span class="badge-limited">COMING SOON</span>
-                        <span class="mode-icon">🏠</span>
-                        <span class="mode-name">Local Play</span>
-                        <span class="mode-desc">Practice offline or host a private match in your own environment.</span>
+                    <div class="mode-card online" onclick="finalStart('bots')">
+                        <span class="mode-icon">🤖</span>
+                        <span class="mode-name">Contra bots</span>
+                        <span class="mode-desc">Vos contra once tributos del Capitolio. Gana el último en pie.</span>
+                    </div>
+                    <div class="mode-card online" onclick="crearConAmigos()">
+                        <span class="mode-icon">👥</span>
+                        <span class="mode-name">Crear partida</span>
+                        <span class="mode-desc">Una partida privada con código para pasarle a tus amigos.</span>
+                        <label class="con-bots" onclick="event.stopPropagation()"><input type="checkbox" id="crear-con-bots"> con bots</label>
+                    </div>
+                    <div class="mode-card online" onclick="unirseConCodigo()">
+                        <span class="mode-icon">🔑</span>
+                        <span class="mode-name">Unirse a partida</span>
+                        <span class="mode-desc">Entrá con el código que te pasó un amigo.</span>
+                    </div>
+                    <div class="mode-card local" onclick="finalStart('solo')">
+                        <span class="mode-icon">🏕️</span>
+                        <span class="mode-name">Supervivencia</span>
+                        <span class="mode-desc">Sin conexión: vos, el bosque, el hambre y la sed.</span>
                     </div>
                 </div>
+                <div id="estado-conexion"></div>
 
                 <button class="btn"
                     style="margin-top: 40px; background: transparent; border: 1px solid rgba(255,255,255,0.2);"
@@ -1373,11 +1453,19 @@
 
     <div id="hud">WASD: MOVE &nbsp;•&nbsp; MOUSE: LOOK &nbsp;•&nbsp; SPACE: JUMP &nbsp;•&nbsp; SHIFT: DIVE
         &nbsp;•&nbsp;
-        P: CAMERA &nbsp;•&nbsp; E: PICK UP &nbsp;•&nbsp; <span style="color:#f39c12">LMB (hold): CHARGE
+        P: CAMERA &nbsp;•&nbsp; G: CALIDAD &nbsp;•&nbsp; E: PICK UP &nbsp;•&nbsp; <span style="color:#f39c12">LMB (hold): CHARGE
             &nbsp;•&nbsp;
             LMB (release): FIRE &nbsp;•&nbsp; RMB: AIM</span></div>
     <div id="camBadge" id="camBadge">📷 FIRST PERSON</div>
     <div id="gameContainer"></div>
+    <!-- Sonido y salida. Con el mouse tomado por el juego un clic no llega a
+         un boton, asi que los dos tienen tecla: M apaga el sonido y Esc suelta
+         el mouse (ahi el boton de salir se puede tocar). -->
+    <div id="botones-partida">
+        <button id="btn-sonido" title="Sonido (tecla M)" onclick="alternarSonido()">🔊</button>
+        <button id="btn-salir" title="Salir de la partida (Esc para soltar el mouse)" onclick="salirDeLaPartida()">✕ Salir</button>
+    </div>
+
     <div id="crosshair"></div>
 
     <!-- Minimap -->
@@ -1479,102 +1567,127 @@
         </div>
     </div>
 
-    <script src="https://unpkg.com/three@0.160.0/build/three.min.js"></script>
+    <!-- three.js va copiado en lib/ y no desde un CDN: el DNS de esta casa filtra
+         dominios, y un juego que no arranca porque no bajo una biblioteca no esta
+         publicado de verdad. -->
+    <script src="./lib/three.global.js"></script>
+    <script src="./personaje.js"></script>
     <script src="./realWorldSim.js"></script>
+    <!-- La red sin servidor: el que abre la sala corre el arbitro (servidor.js)
+         en su navegador y los demas se le conectan por WebRTC. -->
+    <script src="https://la-ultima-chance.vercel.app/red-p2p.js"></script>
+    <script src="./red.js"></script>
     <script>
         let selectedChar = null;
         let loadSavedData = false;
-        let playerColors = {
-            skin: '#e8b882',
-            hair: '#1a1008',
-            clothes: '#3d5a28',
-            pants: '#4a3c2a'
-        };
+        // El aspecto entero del tributo: colores y opciones (peinado, ropa,
+        // accesorio, barba). Se llama "colores" por historia; ver personaje.js.
+        let playerColors = Personaje.defectos('male');
 
-        // Check for saved game on load
-        window.onload = () => {
-            const saved = localStorage.getItem('thearena_save');
-            if (saved) {
-                try {
-                    const data = JSON.parse(saved);
+        // El perfil vive en la base de datos (api/arena.js), no en esta computadora:
+        // en el navegador queda solo el token que dice cual es el tuyo.
+        // Los datos viejos del localStorage se borran: ya no se usan.
+        localStorage.removeItem('thearena_save');
+        localStorage.removeItem('thearena_friends');
+
+        window.onload = async () => {
+            try {
+                const perfil = await Perfil.cargar();
+                if (perfil) {
                     document.getElementById('continue-btn-wrap').style.display = 'block';
-                    document.getElementById('saved-name').textContent = data.playerName || 'Tribute';
-                    document.getElementById('player-name-input').value = data.playerName || '';
-
-                    // Load colors FIRST before calling any save-triggering functions
-                    if (data.colors) {
-                        playerColors = data.colors;
-                    }
-
-                    if (data.gender) {
-                        selectChar(data.gender);
-                    }
-                } catch (e) { }
+                    document.getElementById('saved-name').textContent = perfil.nombre;
+                    fijarNombre(perfil.nombre);
+                    if (perfil.colores && Object.keys(perfil.colores).length) playerColors = { ...playerColors, ...perfil.colores };
+                    if (perfil.genero) selectChar(perfil.genero);
+                }
+            } catch (e) {
+                console.warn('No pude leer el perfil de la base', e);
             }
-
-            // Load Friends
             updateFriendsList();
-
-            // Save name as typed
-            document.getElementById('player-name-input').addEventListener('input', (e) => {
-                saveSettings();
-            });
+            // Se fue el anfitrion de la batalla publica (ver RedArena.cortado): se
+            // vuelve a entrar sola, a otra batalla, sin pasar por el menu.
+            let volver = null;
+            try { volver = sessionStorage.getItem('thearena_volver'); sessionStorage.removeItem('thearena_volver'); } catch (e) { }
+            if (volver === 'online' && document.getElementById('player-name-input').value.trim()) {
+                document.getElementById('step1').classList.remove('active');
+                document.getElementById('step2').classList.add('active');
+                document.getElementById('global-customize-btn').style.display = 'none';
+                finalStart('online');
+            }
         };
 
-        function saveSettings() {
-            const nameInput = document.getElementById('player-name-input');
-            const data = {
-                playerName: nameInput.value.trim(),
-                gender: selectedChar,
-                colors: playerColors
-            };
-            localStorage.setItem('thearena_save', JSON.stringify(data));
+        // El nombre no se vuelve a pedir: queda escrito y cerrado hasta que se
+        // aprieta "Cambiar". Lo guarda Perfil (en la base y, de copia, en esta
+        // computadora), asi tampoco se pierde si se reinicia el servidor.
+        function fijarNombre(nombre) {
+            const input = document.getElementById('player-name-input');
+            input.value = nombre;
+            input.readOnly = true;
+            input.classList.add('guardado');
+            document.getElementById('nombre-guardado').style.display = 'block';
         }
 
-        function addFriend() {
+        function cambiarNombre() {
+            const input = document.getElementById('player-name-input');
+            input.readOnly = false;
+            input.classList.remove('guardado');
+            document.getElementById('nombre-guardado').style.display = 'none';
+            input.focus();
+            input.select();
+        }
+
+        // Los cambios se guardan en la base al entrar a la arena (showModeSelect),
+        // no con cada letra: cada letra seria un pedido a Supabase y, a mitad de
+        // escribir, "Kat" choca con el nombre de otra persona.
+        function saveSettings() { }
+
+        async function addFriend() {
             const input = document.getElementById('friend-input');
             const name = input.value.trim();
             if (!name) return;
 
-            // Check if adding self
             const currentPlayerName = document.getElementById('player-name-input').value.trim();
-            if (name === currentPlayerName) {
+            if (name.toLowerCase() === currentPlayerName.toLowerCase()) {
                 alert("⚠️ ¡No puedes agregarte a ti mismo como amigo! Eres el mismo tributo.");
                 return;
             }
-
-            let friends = JSON.parse(localStorage.getItem('thearena_friends') || '[]');
-            if (friends.includes(name)) {
-                alert("This tribute is already in your list!");
+            if (!Perfil.token()) {
+                alert("Primero elegí tu nombre y entrá a la arena una vez: tus amigos se guardan en tu perfil.");
                 return;
             }
-
-            friends.push(name);
-            localStorage.setItem('thearena_friends', JSON.stringify(friends));
+            try {
+                if (!await Perfil.agregarAmigo(name)) { alert("Ese nombre no es válido."); return; }
+            } catch (e) {
+                alert("No pude guardar el amigo: la base de datos no contesta.");
+                return;
+            }
             input.value = '';
             updateFriendsList();
         }
 
-        function updateFriendsList() {
+        async function updateFriendsList() {
             const list = document.getElementById('friends-list');
             if (!list) return;
-            const friends = JSON.parse(localStorage.getItem('thearena_friends') || '[]');
+            let friends = [];
+            try { friends = await Perfil.amigos(); } catch (e) { }
 
             if (friends.length === 0) {
                 list.innerHTML = `<li style="font-size:11px; color:rgba(255,255,255,0.2); text-align:center; padding:20px;">Your friends list is empty.</li>`;
                 return;
             }
 
+            // "online" ahora es de verdad: el servidor sabe quien esta conectado.
             list.innerHTML = friends.map(f => `
                 <li class="friend-item">
                     <div class="friend-avatar">👤</div>
                     <div class="friend-info">
-                        <span class="friend-name">${f}</span>
-                        <span class="friend-status">online</span>
+                        <span class="friend-name">${escaparHtml(f.nombre)}</span>
+                        <span class="friend-status ${f.online ? 'online' : 'offline'}">${f.online ? 'online' : 'offline'}</span>
                     </div>
                 </li>
             `).join('');
         }
+        setInterval(updateFriendsList, 15000);
 
         function renameTribute() {
             const oldName = document.getElementById('hud-player-name').textContent;
@@ -1586,6 +1699,19 @@
                     document.getElementById('hud-player-name').textContent = newName.trim();
                 }
             }
+        }
+
+        // El sonido y la salida, para los botones de arriba a la izquierda.
+        function alternarSonido() {
+            if (window.game) window.game.silenciar();
+        }
+
+        function salirDeLaPartida() {
+            if (!confirm('¿Salir de la partida y volver al menú?')) return;
+            // Recargar es la forma honesta de irse: cierra la conexión con el
+            // servidor (el servidor te saca del plantel) y el menú vuelve con
+            // tu nombre y tu aspecto, que viven en el perfil.
+            location.reload();
         }
 
         function selectChar(type) {
@@ -1613,69 +1739,74 @@
                 return;
             }
 
-            // --- SIMULACIÓN DE VERIFICACIÓN ONLINE ---
-            // Cuando el juego sea público, aquí se hará una llamada a tu servidor (API)
-            nextBtn.innerText = "Verificando nombre...";
+            nextBtn.innerText = "Entrando...";
             nextBtn.disabled = true;
 
+            // Los nombres se pueden repetir: no hay nada que verificar. Se guarda
+            // el perfil en la base y se sigue; si la base no contesta, se juega
+            // igual (lo unico que se pierde es guardar el perfil esta vez).
             try {
-                const isAvailable = await checkUsernameAvailability(playerName);
-
-                if (!isAvailable) {
-                    alert("⚠️ ¡IDENTIDAD DUPLICADA! Este nombre ya está registrado en el Capitolio por otro jugador. Por favor, elige un nombre único para la Arena pública.");
+                const guardado = await Perfil.guardar(playerName, selectedChar || 'male', playerColors);
+                if (!guardado.ok && guardado.motivo === 'nombre invalido') {
+                    alert("El nombre puede tener hasta 16 caracteres.");
                     nextBtn.innerText = "Enter the Arena";
                     nextBtn.disabled = false;
                     return;
                 }
-
-                // Si está disponible, avanzamos
-                document.getElementById('step1').classList.remove('active');
-                document.getElementById('step2').classList.add('active');
-                document.getElementById('global-customize-btn').style.display = 'none';
-
-                nextBtn.innerText = "Enter the Arena";
-                nextBtn.disabled = false;
             } catch (error) {
-                alert("Error de conexión con el servidor de identidades. Inténtalo de nuevo.");
-                nextBtn.innerText = "Enter the Arena";
-                nextBtn.disabled = false;
-            }
-        }
-
-        // Esta función simula la consulta a una base de datos pública
-        async function checkUsernameAvailability(name) {
-            // Simulamos latencia de red (1 segundo)
-            await new Promise(resolve => setTimeout(resolve, 1000));
-
-            // LÓGICA TEMPORAL: 
-            // Para la demo, el sistema rechaza nombres que ya están en tu lista de amigos 
-            // (simulando que son otros usuarios conocidos)
-            const friends = JSON.parse(localStorage.getItem('thearena_friends') || '[]');
-            if (friends.map(f => f.toLowerCase()).includes(name.toLowerCase())) {
-                return false; // Nombre ya tomado
+                console.warn('No pude guardar el perfil en la base', error);
             }
 
-            // NOTA PARA EL FUTURO:
-            // Cuando tengas un servidor, aquí harás:
-            // const response = await fetch(`https://api.tuarena.com/check-name?name=${name}`);
-            // const data = await response.json();
-            // return data.available;
-
-            return true;
+            document.getElementById('step1').classList.remove('active');
+            document.getElementById('step2').classList.add('active');
+            document.getElementById('global-customize-btn').style.display = 'none';
+            nextBtn.innerText = "Enter the Arena";
+            nextBtn.disabled = false;
         }
 
-        function finalStart() {
+        function crearConAmigos() {
+            finalStart('crear', { bots: document.getElementById('crear-con-bots').checked });
+        }
+
+        function unirseConCodigo() {
+            const codigo = (prompt('Código de la partida (4 letras):') || '').trim().toUpperCase();
+            if (codigo) finalStart('unirse', { codigo });
+        }
+
+        let entrando = false;
+        async function finalStart(modo = 'solo', extra = {}) {
+            if (entrando) return;
             const nameInput = document.getElementById('player-name-input');
             const playerName = nameInput.value.trim() || 'Katniss';
+            let red = null;
+            if (modo !== 'solo') {
+                entrando = true;
+                const estado = document.getElementById('estado-conexion');
+                estado.textContent = 'Conectando con la arena...';
+                try {
+                    red = await RedArena.conectar({
+                        modo, nombre: playerName, genero: selectedChar || 'male', colores: playerColors,
+                        // al arbitro va el "publico", no el token (ver Perfil en red.js)
+                        token: Perfil.publico(), ...extra,
+                    });
+                } catch (e) {
+                    estado.textContent = '⚠️ ' + e.message;
+                    entrando = false;
+                    return;
+                }
+                estado.textContent = '';
+            }
 
             const overlay = document.getElementById('overlay');
             const friendsSidebar = document.getElementById('friends-sidebar');
             overlay.classList.add('hidden');
+            window.lauJugada?.();
             if (friendsSidebar) friendsSidebar.style.display = 'none';
             setTimeout(() => overlay.style.display = 'none', 800);
             document.getElementById('hud').style.display = 'block';
             document.getElementById('camBadge').style.display = 'block';
             document.getElementById('crosshair').style.display = 'block';
+            document.getElementById('botones-partida').style.display = 'flex';
             document.getElementById('minimap-wrap').style.display = 'block';
             document.getElementById('minimap-label').style.display = 'block';
             document.getElementById('minimap-north').style.display = 'block';
@@ -1686,7 +1817,13 @@
             document.getElementById('hud-player-district').textContent = selectedChar === 'male' ? 'District 2' : 'District 12';
 
             // Pass gender and load flag to game
-            window.game = new RealWorldSim(selectedChar, playerName, loadSavedData, playerColors);
+            const nombreEnJuego = red ? red.nombre : playerName;
+            document.getElementById('hud-player-name').textContent = nombreEnJuego;
+            window.game = new RealWorldSim(selectedChar, nombreEnJuego, false, playerColors,
+                red ? { semilla: red.semilla, red } : {});
+            if (red) red.enganchar(window.game);
+            const bs = document.getElementById('btn-sonido');
+            if (bs && window.game.sonidoApagado) { bs.textContent = '🔇'; bs.classList.add('apagado'); }
         }
 
         /* ── CUSTOMIZATION LOGIC ── */
@@ -1709,8 +1846,43 @@
             pants: [
                 '#ffffff', '#bdc3c7', '#7f8c8d', '#34495e', '#2c3e50', '#000000',
                 '#4a3c2a', '#3d2b1f', '#2d160a', '#1a1008', '#2d4a1e', '#1a330a'
-            ]
+            ],
+            boots: ['#3a2616', '#5c4033', '#1a1a1a', '#6b5b4b', '#2c3e50', '#7b241c'],
+            eyes: ['#3b2a1a', '#6b4423', '#2e86c1', '#1e8449', '#7f8c8d', '#111111'],
+            capa: ['#7b241c', '#c0392b', '#1f3a5f', '#2d4a1e', '#4a235a', '#d4ac0d',
+                '#ecf0f1', '#1a1a1a', '#935116', '#117a65', '#6c3483', '#f39c12']
         };
+
+        const NOMBRES_OPCION = { peinado: 'Peinado', ropa: 'Ropa', accesorio: 'Accesorio', barba: 'Barba' };
+
+        function initOpciones() {
+            const caja = document.getElementById('opciones-personaje');
+            caja.innerHTML = Object.entries(Personaje.OPCIONES)
+                .filter(([tipo]) => tipo !== 'barba' || selectedChar !== 'female')
+                .map(([tipo, valores]) => `
+                <div class="control-group">
+                    <h3>${NOMBRES_OPCION[tipo]}</h3>
+                    <div class="chips">${valores.map(([v, texto]) => `
+                        <button class="chip ${playerColors[tipo] === v ? 'active' : ''}" onclick="selectOpcion('${tipo}', '${v}', this)">${texto}</button>`).join('')}
+                    </div>
+                </div>`).join('');
+        }
+
+        function selectOpcion(tipo, valor, el) {
+            playerColors[tipo] = valor;
+            el.parentElement.querySelectorAll('.chip').forEach(c => c.classList.remove('active'));
+            el.classList.add('active');
+            updatePreview();
+        }
+
+        function personajeAlAzar() {
+            const uno = (lista) => lista[Math.floor(Math.random() * lista.length)];
+            for (const tipo of Object.keys(PALETTES)) playerColors[tipo] = uno(PALETTES[tipo]);
+            for (const [tipo, valores] of Object.entries(Personaje.OPCIONES)) playerColors[tipo] = uno(valores)[0];
+            initColorGrids();
+            initOpciones();
+            updatePreview();
+        }
 
         function initColorGrids() {
             Object.keys(PALETTES).forEach(type => {
@@ -1740,7 +1912,9 @@
             document.getElementById('step1').classList.remove('active');
             document.getElementById('global-customize-btn').style.display = 'none';
             document.getElementById('step-customize').classList.add('active');
+            playerColors = Personaje.limpiar(playerColors, selectedChar);
             initColorGrids();
+            initOpciones();
             setTimeout(initPreviewScene, 100);
         }
 
@@ -1765,25 +1939,40 @@
             if (!canvas) return;
 
             previewScene = new THREE.Scene();
-            previewCamera = new THREE.PerspectiveCamera(45, canvas.clientWidth / canvas.clientHeight, 0.1, 100);
-            previewCamera.position.set(0, 0.4, 3.8);
+            previewCamera = new THREE.PerspectiveCamera(32, canvas.clientWidth / canvas.clientHeight, 0.1, 100);
+            previewCamera.position.set(0, 1.05, 4.6);
+            previewCamera.lookAt(0, 0.88, 0);
 
             previewRenderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true, alpha: true });
             previewRenderer.setSize(canvas.clientWidth, canvas.clientHeight);
-            previewRenderer.setPixelRatio(window.devicePixelRatio);
+            previewRenderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
+            previewRenderer.toneMapping = THREE.ACESFilmicToneMapping;
+            previewRenderer.outputColorSpace = THREE.SRGBColorSpace;
 
-            const ambient = new THREE.AmbientLight(0xffffff, 0.8);
-            previewScene.add(ambient);
-            const directional = new THREE.DirectionalLight(0xffffff, 1.0);
-            directional.position.set(2, 2, 2);
+            previewScene.add(new THREE.HemisphereLight(0xdfe8ff, 0x3a2a1a, 1.1));
+            const directional = new THREE.DirectionalLight(0xfff2dd, 2.2);
+            directional.position.set(2, 3, 3);
             previewScene.add(directional);
+            const contraluz = new THREE.DirectionalLight(0xe74c3c, 1.2);
+            contraluz.position.set(-2, 2, -3);
+            previewScene.add(contraluz);
 
             updatePreview();
 
+            // Parado, respirando, y cada tanto camina en el lugar: asi se ven las
+            // articulaciones y como flamea la capa.
+            let anterior = performance.now();
             function animate() {
                 if (!previewRenderer) return;
                 requestAnimationFrame(animate);
-                if (previewMesh) previewMesh.rotation.y += 0.01;
+                const ahora = performance.now();
+                const dt = Math.min(0.05, (ahora - anterior) / 1000);
+                anterior = ahora;
+                if (previewMesh) {
+                    previewMesh.rotation.y += dt * 0.5;
+                    const camina = Math.sin(ahora / 2600) > 0.35;
+                    Personaje.animar(previewMesh.userData.pj, { mueve: camina }, dt);
+                }
                 previewRenderer.render(previewScene, previewCamera);
             }
             animate();
@@ -1797,86 +1986,14 @@
             // Since RealWorldSim is a class, we can call its methods if we have an instance, 
             // but we don't want to start the whole game.
             // Let's create a standalone function for the preview mesh.
-            previewMesh = createCharMesh(selectedChar, playerColors);
-            previewMesh.position.y = -0.7; // Lower it a bit more
+            const pj = Personaje.crear(playerColors, selectedChar);
+            previewMesh = pj.raiz;
+            previewMesh.userData.pj = pj;
             previewScene.add(previewMesh);
         }
 
-        function createCharMesh(gender, colors) {
-            const isFemale = gender === 'female';
-            const g = new THREE.Group();
-            const mat = (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.8 });
-
-            // Scale to match game height approx
-            const body = new THREE.Group();
-
-            // Core logic from RealWorldSim.createPlayerMesh
-            // Skin
-            const skinMat = mat(colors.skin);
-            const head = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.20, 0.28), skinMat);
-            head.position.y = 0.87;
-            body.add(head);
-
-            // Hair
-            const hairMat = mat(colors.hair);
-            const hairH = isFemale ? 0.10 : 0.05;
-            const hair = new THREE.Mesh(new THREE.BoxGeometry(0.34, hairH, 0.30), hairMat);
-            hair.position.y = 0.97 + hairH / 2;
-            body.add(hair);
-            if (isFemale) {
-                const tail = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.02, 0.22, 6), hairMat);
-                tail.position.set(0, 0.85, -0.15);
-                tail.rotation.x = -0.3;
-                body.add(tail);
-            }
-
-            // Clothes
-            const clothMat = mat(colors.clothes);
-            const torso = new THREE.Mesh(new THREE.BoxGeometry(0.50, 0.34, 0.24), clothMat);
-            torso.position.y = 0.60;
-            body.add(torso);
-
-            const armGeo = new THREE.BoxGeometry(0.14, 0.30, 0.14);
-            const armL = new THREE.Mesh(armGeo, clothMat);
-            armL.position.set(0.34, 0.60, 0);
-            const armR = new THREE.Mesh(armGeo, clothMat);
-            armR.position.set(-0.34, 0.60, 0);
-            body.add(armL, armR);
-
-            // Pants
-            const pantMat = mat(colors.pants);
-            const legGeo = new THREE.BoxGeometry(0.17, 0.36, 0.17);
-            const legL = new THREE.Mesh(legGeo, pantMat);
-            legL.position.set(0.14, 0.25, 0);
-            const legR = new THREE.Mesh(legGeo, pantMat);
-            legR.position.set(-0.14, 0.25, 0);
-            body.add(legL, legR);
-
-            // Face Features
-            const eyeGeo = new THREE.BoxGeometry(0.06, 0.04, 0.05);
-            const eyeMat = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 1 });
-            const eyeL = new THREE.Mesh(eyeGeo, eyeMat);
-            eyeL.position.set(0.08, 0.90, 0.13);
-            const eyeR = new THREE.Mesh(eyeGeo, eyeMat);
-            eyeR.position.set(-0.08, 0.90, 0.13);
-
-            const mouthGeo = new THREE.BoxGeometry(0.12, 0.02, 0.05);
-            const mouthMat = new THREE.MeshStandardMaterial({ color: 0x331111, roughness: 1 });
-            const mouth = new THREE.Mesh(mouthGeo, mouthMat);
-            mouth.position.set(0, 0.82, 0.13);
-
-            // Shoes
-            const shoeGeo = new THREE.BoxGeometry(0.22, 0.07, 0.28);
-            const shoeL = new THREE.Mesh(shoeGeo, mat(0x1a1008));
-            shoeL.position.set(0.14, 0.035, 0.02);
-            const shoeR = new THREE.Mesh(shoeGeo, mat(0x1a1008));
-            shoeR.position.set(-0.14, 0.035, 0.02);
-
-            body.add(eyeL, eyeR, mouth, shoeL, shoeR);
-            g.add(body);
-            return g;
-        }
     </script>
+<script src="https://la-ultima-chance.vercel.app/creditos.js" defer></script>
 </body>
 
 </html>

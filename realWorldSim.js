@@ -2,8 +2,57 @@
 // Features: Dense forest, winding river, central pedestals, circular arena,
 //           1st/3rd person camera, male/female character model.
 
+// El generador con semilla (mulberry32). El bosque sale de aca y no de
+// Math.random(): con varias personas en la misma arena, cada navegador plantaba
+// sus propios arboles y uno se escondia detras de un pino que el otro no tenia.
+// mundo_arena.py tiene el MISMO generador, para que los bots choquen con los
+// mismos arboles (test_arena.py compara los dos).
+function azarConSemilla(semilla) {
+    let a = semilla >>> 0;
+    return function () {
+        a |= 0; a = a + 0x6D2B79F5 | 0;
+        let t = Math.imul(a ^ a >>> 15, 1 | a);
+        t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+        return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+}
+
+// El relieve: la MISMA formula que mundo_arena.altura() en el servidor (los
+// bots caminan por estas colinas). Plano en el centro y a lo largo del rio,
+// colinas de hasta ~50 m y subiendo contra la muralla. test_arena.py compara
+// las dos en miles de puntos.
+function alturaTerreno(x, z) {
+    const suave = (t) => { t = Math.min(1, Math.max(0, t)); return t * t * (3 - 2 * t); };
+    const r = Math.sqrt(x * x + z * z);
+    const rio = Math.abs(z - (Math.sin(x / 150) * 120 + 350));
+    const lejosCentro = suave((r - 80) / 100);
+    const lejosRio = suave((rio - 62) / 70);
+    const colinas = Math.sin(x / 97 + 1.3) * Math.cos(z / 113 - 0.6) * 7
+        + Math.sin((x + z) / 61 + 2.1) * 3
+        + Math.cos((x - z) / 47 - 0.4) * 1.6
+        + Math.sin(x / 211 + z / 173 + 4.2) * 6;
+    const borde = suave((r - 480) / 120) * 12;
+    return (Math.max(0, colinas + 7.5) * lejosCentro * lejosRio + borde * lejosRio) * 1.6;
+}
+
 class RealWorldSim {
-    constructor(gender = 'male', playerName = 'Katniss', shouldLoad = false, customColors = null) {
+    // Como se lleva cada cosa en la mano en tercera persona (posicion, giro,
+    // escala). La usan el jugador y los demas tributos (red.js).
+    static MAX_ANIMALES = 260;
+
+    static POSE_ARMA_EN_MANO = {
+        Bow: [[0, -0.03, 0.02], [0, 0, -0.2], 0.75],
+        Spear: [[0, -0.03, 0.02], [-0.25, 0, 0.1], 0.75],
+        Knife: [[0, -0.03, 0.02], [-0.35, 0, 0.05], 1.0],
+        Sword: [[0, -0.03, 0.02], [-0.35, 0, 0.05], 0.7],
+        otro: [[0, -0.03, 0.02], [-0.3, 0, 0.1], 0.9],
+    };
+
+    constructor(gender = 'male', playerName = 'Katniss', shouldLoad = false, customColors = null, opciones = {}) {
+        // En linea la semilla la manda el servidor (el mismo bosque para todos);
+        // sin conexion, cualquiera.
+        this.semilla = opciones.semilla || Math.floor(Math.random() * 2147483646) + 1;
+        this.red = opciones.red || null;
         this.scene = null;
         this.camera = null;
         this.renderer = null;
@@ -44,6 +93,9 @@ class RealWorldSim {
         this.arenaRadius = 600;
         this.simulationRunning = true;
         this.riverCurve = null;
+        this.sonidoApagado = (() => {
+            try { return localStorage.getItem('thearena_sonido') === 'off'; } catch (e) { return false; }
+        })();
 
         // Animation
         this.animTime = 0;
@@ -140,50 +192,21 @@ class RealWorldSim {
 
         this.init();
 
-        // Load if requested
-        if (this.shouldLoad) {
-            this.loadData();
-        } else {
-            this.saveData(); // Initial save
-        }
+        // El perfil ya se cargo y guardo en el menu (Perfil, en red.js).
     }
 
     // ─────────────────────────────────────────────
     // PERSISTENCE
     // ─────────────────────────────────────────────
+    // El perfil vive en la base de datos (a traves del servidor), no en el
+    // localStorage: se guarda cuando se renombra al tributo. Sin conexion con
+    // el servidor no se guarda nada, y el juego sigue igual.
     saveData() {
-        if (!this.playerName) return;
-
-        const data = {
-            playerName: this.playerName,
-            gender: this.gender,
-            colors: this.customColors // Preserve colors
-        };
-
-        localStorage.setItem('thearena_save', JSON.stringify(data));
-        console.log("Identity Saved for " + this.playerName);
+        if (!this.playerName || typeof Perfil === 'undefined' || !Perfil.token()) return;
+        Perfil.guardar(this.playerName, this.gender, this.customColors || {}).catch(() => { });
     }
 
-    loadData() {
-        const saved = localStorage.getItem('thearena_save');
-        if (!saved) return;
-
-        try {
-            const data = JSON.parse(saved);
-            this.playerName = data.playerName || this.playerName;
-            this.gender = data.gender || this.gender;
-            if (data.colors) this.customColors = data.colors; // Restore colors
-
-            this.updateHUD();
-            // Sync the name tag if it exists
-            if (this.meshParts && this.meshParts.nameTag) {
-                this.setPlayerName(this.playerName);
-            }
-            this.showItemMsg(`Tribute: ${this.playerName}`);
-        } catch (e) {
-            console.error("Failed to load identity", e);
-        }
-    }
+    loadData() { }
 
     setPlayerName(newName) {
         if (!newName) return;
@@ -236,6 +259,7 @@ class RealWorldSim {
     init() {
         if (typeof THREE === 'undefined') { console.error('Three.js not loaded'); return; }
         this.setupScene();
+        if (this.calidad) this.aplicarCalidad(this.calidad.nivel);
         this.setupControls();
         this.createWorld();
         this.createPlayerMesh();
@@ -257,6 +281,9 @@ class RealWorldSim {
     }
 
     runCountdown() {
+        // En linea no hay cuenta al entrar: la ronda la arranca el servidor
+        // cuando hay tributos suficientes (ver red.js, "ronda").
+        if (this.red) { this.isCountdownActive = false; return; }
         const screen = document.getElementById('countdown-screen');
         const number = document.getElementById('countdown-number');
         if (!screen || !number) return;
@@ -280,10 +307,31 @@ class RealWorldSim {
     // ─────────────────────────────────────────────
     // AUDIO ENGINE (Procedural)
     // ─────────────────────────────────────────────
+    // Apagar y prender el sonido. Queda guardado: al que lo apaga no hay que
+    // hacerlo apagarlo otra vez en cada partida.
+    silenciar(apagar) {
+        this.sonidoApagado = apagar === undefined ? !this.sonidoApagado : !!apagar;
+        if (this.audioMaster) {
+            this.audioMaster.gain.setTargetAtTime(this.sonidoApagado ? 0 : 1, this.audioCtx.currentTime, 0.02);
+        }
+        try { localStorage.setItem('thearena_sonido', this.sonidoApagado ? 'off' : 'on'); } catch (e) { }
+        const b = document.getElementById('btn-sonido');
+        if (b) { b.textContent = this.sonidoApagado ? '🔇' : '🔊'; b.classList.toggle('apagado', this.sonidoApagado); }
+        if (!this.sonidoApagado) this.showItemMsg('🔊 Sonido');
+        else this.showItemMsg('🔇 Silencio');
+        return this.sonidoApagado;
+    }
+
     initAudio() {
         if (this.audioInited) return;
         this.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
         this.audioInited = true;
+        // TODO el sonido pasa por aca: es lo que permite apagarlo con una
+        // perilla sola (el boton 🔊 o la tecla M) en vez de tener que tocar
+        // cada sonido. Arranca como quedo la ultima vez.
+        this.audioMaster = this.audioCtx.createGain();
+        this.audioMaster.gain.value = this.sonidoApagado ? 0 : 1;
+        this.audioMaster.connect(this.audioCtx.destination);
 
         // ── Shared Buffers ──
         const bufferSize = this.audioCtx.sampleRate * 2;
@@ -304,7 +352,7 @@ class RealWorldSim {
 
         this.audioSources.river.connect(riverFilter);
         riverFilter.connect(this.audioSources.gainRiver);
-        this.audioSources.gainRiver.connect(this.audioCtx.destination);
+        this.audioSources.gainRiver.connect(this.audioMaster);
         this.audioSources.river.start();
 
         // ── Loop: Fire (Rumble/Roar) ──
@@ -320,7 +368,7 @@ class RealWorldSim {
 
         this.audioSources.fire.connect(fireFilter);
         fireFilter.connect(this.audioSources.gainFire);
-        this.audioSources.gainFire.connect(this.audioCtx.destination);
+        this.audioSources.gainFire.connect(this.audioMaster);
         this.audioSources.fire.start();
     }
 
@@ -329,7 +377,7 @@ class RealWorldSim {
         const ctx = this.audioCtx;
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
-        gain.connect(ctx.destination);
+        gain.connect(this.audioMaster);
 
         if (type === 'step') {
             osc.className = 'step';
@@ -378,7 +426,7 @@ class RealWorldSim {
 
             noise.connect(filter);
             filter.connect(g);
-            g.connect(ctx.destination);
+            g.connect(this.audioMaster);
             noise.start();
         }
     }
@@ -456,9 +504,30 @@ class RealWorldSim {
         this.camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 2000);
         this.scene.add(this.camera); // required so camera children (held weapon) render
 
-        this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
+        // Calidad de imagen. Antes: sin antialias y a 1 pixel por pixel CSS, o
+        // sea que en una pantalla Retina se dibujaba a la mitad de resolucion y
+        // se estiraba (todo borroso, bordes serruchados). Ahora se dibuja a la
+        // resolucion de la pantalla, con antialias, y medirCalidad() la baja
+        // sola si la maquina no llega a 50 cuadros por segundo.
+        this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
         this.renderer.setSize(window.innerWidth, window.innerHeight);
-        this.renderer.setPixelRatio(1);
+        this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+        // Tres niveles de calidad; "auto" arranca en media y se mueve solo
+        // midiendo los cuadros por segundo. La G los recorre a mano.
+        const dprMax = Math.min(2, window.devicePixelRatio || 1);
+        this.calidad = {
+            niveles: [
+                { nombre: 'Baja', dpr: Math.min(dprMax, 0.8), sombras: false },
+                { nombre: 'Media', dpr: Math.min(dprMax, 1), sombras: true, mapa: 1024 },
+                { nombre: 'Alta', dpr: dprMax, sombras: true, mapa: 2048 },
+            ],
+            nivel: 1, auto: true, cuadros: 0, desde: performance.now(), subidas: 0,
+        };
+        try {
+            const elegida = localStorage.getItem('thearena_calidad');
+            if (elegida !== null && elegida !== 'auto') { this.calidad.auto = false; this.calidad.nivel = Math.max(0, Math.min(2, +elegida)); }
+        } catch (e) { }
+        this.renderer.setPixelRatio(this.calidad.niveles[this.calidad.nivel].dpr);
         this.renderer.shadowMap.enabled = true;
         // Sombras suaves en vez de las mas duras que hay. BasicShadowMap dibuja
         // el borde de un solo salto: dentado, y delata que es un mapa. PCFSoft
@@ -523,6 +592,8 @@ class RealWorldSim {
         this.sun.shadow.camera.bottom = -S;
         this.sun.shadow.camera.near = 1;
         this.sun.shadow.camera.far = 600;
+        // 2048 y no 1024: con el recuadro de 140 m cada pixel de sombra cubre
+        // 7 cm en vez de 14, y el borde de las hojas deja de verse en escalones.
         this.sun.shadow.mapSize.set(1024, 1024);
         // Sin esto aparecen rayas en las superficies planas al achicar el area.
         this.sun.shadow.bias = -0.0008;
@@ -554,6 +625,9 @@ class RealWorldSim {
 
             this.keys[key] = true;
             if (e.key === 'Escape') this.simulationRunning = !this.simulationRunning;
+
+            if (key === 'g') this.ciclarCalidad();
+            if (key === 'm') this.silenciar();
 
             // Toggle camera with P
             if (key === 'p') {
@@ -607,6 +681,9 @@ class RealWorldSim {
         // ── Combat: LMB = charge, release = fire ─────
         this.renderer.domElement.addEventListener('mousedown', (e) => {
             if (this._isDead) return;
+            // Con el mundo quieto no se dispara ni se toma agua: la flecha
+            // quedaria colgada en el aire (nada se actualiza hasta la ronda).
+            if (this.isCountdownActive || this.mundoCongelado()) return;
             const activeItem = this.inventory[this.activeSlot];
             const activeType = activeItem ? activeItem.type : null;
 
@@ -643,6 +720,7 @@ class RealWorldSim {
         });
 
         this.renderer.domElement.addEventListener('mouseup', (e) => {
+            if (this.isCountdownActive || this.mundoCongelado()) return;
             const activeItem = this.inventory[this.activeSlot];
             const activeType = activeItem ? activeItem.type : null;
 
@@ -692,6 +770,7 @@ class RealWorldSim {
         this.survivalTimer += dt;
         if (this.survivalTimer < 1) return; // update once per second
         this.survivalTimer = 0;
+        const vidaAntes = this.health;
 
         // Drain rates per second
         this.hydration = Math.max(0, this.hydration - 0.4);
@@ -726,6 +805,17 @@ class RealWorldSim {
             }
         } else {
             this.underwaterTimer = 0;
+        }
+
+        // En linea la vida la lleva el servidor: el hambre o el ahogo se le
+        // avisan y el devuelve la vida nueva. Si cada navegador se bajara la
+        // vida por su cuenta, el servidor y la pantalla no coincidirian nunca.
+        if (this.red) {
+            const perdida = vidaAntes - this.health;
+            this.health = vidaAntes;
+            if (perdida > 0 && !this.red.mirando) this.red.herida(perdida);
+            this.updateHUD();
+            return;
         }
 
         this.updateHUD();
@@ -803,7 +893,7 @@ class RealWorldSim {
             const mat = new THREE.MeshStandardMaterial({ color: 0x8b4513, roughness: 1 });
             const geo = new THREE.BoxGeometry(0.4, 0.4, 0.4);
             const mesh = new THREE.Mesh(geo, mat);
-            mesh.position.set(lx, 0.2, lz);
+            mesh.position.set(lx, alturaTerreno(lx, lz) + 0.2, lz);
             mesh.rotation.y = Math.random() * Math.PI;
             this.scene.add(mesh);
 
@@ -925,8 +1015,8 @@ class RealWorldSim {
             const dummy = new THREE.Object3D();
             dummy.scale.set(0, 0, 0);
             dummy.updateMatrix();
-            this.twigInst.setMatrixAt(twig.originalIndex, dummy.matrix);
-            this.twigInst.instanceMatrix.needsUpdate = true;
+            twig.mesh.setMatrixAt(twig.indice, dummy.matrix);
+            twig.mesh.instanceMatrix.needsUpdate = true;
 
             // Mark as collected in metadata
             twig.collected = true;
@@ -951,7 +1041,7 @@ class RealWorldSim {
                 const dz = this.player.position.z - obj.z;
                 if (dx * dx + dz * dz < 2.0 * 2.0) {
                     this.isClimbing = true;
-                    this.climbingTreePos = { x: obj.x, z: obj.z, r: obj.r, h: obj.h, isPine: obj.isPine };
+                    this.climbingTreePos = { x: obj.x, z: obj.z, r: obj.r, h: obj.h, isPine: obj.isPine, base: obj.base || 0 };
 
                     // Static attachment: Snap player to tree trunk surface
                     const angle = Math.atan2(dz, dx);
@@ -1064,7 +1154,7 @@ class RealWorldSim {
         lid.position.y = 0.79; wg.add(lid);
 
         // Place the crate at ground level, slightly rotated to feel natural
-        wg.position.set(px, 0, pz);
+        wg.position.set(px, alturaTerreno(px, pz), pz);
         wg.rotation.y = this.player.rotationY + (Math.random() - 0.5) * 0.6;
         wg.traverse(c => { if (c.isMesh) { c.castShadow = true; c.receiveShadow = true; } });
         this.scene.add(wg);
@@ -1245,7 +1335,7 @@ class RealWorldSim {
         const dropDist = 1.2;
         const px = this.player.position.x - Math.sin(this.player.rotationY) * dropDist;
         const pz = this.player.position.z - Math.cos(this.player.rotationY) * dropDist;
-        const py = 0; // on ground
+        const py = alturaTerreno(px, pz); // on ground
 
         // Block building in river
         const riverZ = Math.sin(px / 150) * 120 + 350;
@@ -1822,38 +1912,16 @@ class RealWorldSim {
             }
             this.camera.add(wm);
         } else {
-            // 3rd person: attach to right arm
-            if (!this.meshParts.armR) return;
-            if (item.type === 'Bow') {
-                wm.position.set(0.0, -0.15, 0.10);
-                wm.rotation.set(0.0, 0, -0.2);
-                wm.scale.setScalar(0.75);
-            } else if (item.type === 'Spear') {
-                wm.position.set(0.0, -0.30, 0.08);
-                wm.rotation.set(-0.3, 0, 0.1);
-                wm.scale.setScalar(0.75);
-            } else if (item.type === 'Knife') {
-                wm.position.set(0.0, -0.20, 0.06);
-                wm.rotation.set(-0.3, 0, 0.05);
-                wm.scale.setScalar(1.0);
-            } else if (item.type === 'Bottle') {
-                wm.position.set(0.0, -0.18, 0.08);
-                wm.rotation.set(-0.2, 0, 0.3);
-                wm.scale.setScalar(1.0);
-            } else if (item.type === 'Rama') {
-                wm.position.set(0.05, -0.22, 0.10);
-                wm.rotation.set(-0.2, 0, 0.4);
-                wm.scale.setScalar(1.0);
-            } else if (item.type === 'Lighter') {
-                wm.position.set(0.0, -0.18, 0.06);
-                wm.rotation.set(-0.1, 0, 0.1);
-                wm.scale.setScalar(1.1);
-            } else {
-                wm.position.set(0.0, -0.20, 0.06);
-                wm.rotation.set(-0.4, 0, 0.1);
-                wm.scale.setScalar(0.7);
-            }
-            this.meshParts.armR.add(wm);
+            // 3rd person: en la mano derecha. Antes iba colgada del hombro y
+            // con el cuerpo nuevo el antebrazo se dobla: el arma tiene que seguir
+            // a la mano, no al hombro.
+            const mano = this.meshParts.manoR || this.meshParts.armR;
+            if (!mano) return;
+            const pose = RealWorldSim.POSE_ARMA_EN_MANO[item.type] || RealWorldSim.POSE_ARMA_EN_MANO.otro;
+            wm.position.set(...pose[0]);
+            wm.rotation.set(...pose[1]);
+            wm.scale.setScalar(pose[2]);
+            mano.add(wm);
         }
         this.heldWeaponMesh = wm;
     }
@@ -1913,171 +1981,32 @@ class RealWorldSim {
         return sprite;
     }
 
+    // Un cuerpo para otro tributo: el mismo constructor que el propio.
+    construirCuerpo(genero, apariencia, nombre) {
+        const pj = Personaje.crear(apariencia, genero);
+        const cartel = this.createNameTag(nombre);
+        cartel.position.y = 1.18;
+        pj.raiz.add(cartel);
+        this.scene.add(pj.raiz);
+        return { grupo: pj.raiz, pj };
+    }
+
     createPlayerMesh() {
-        const isFemale = this.gender === 'female';
-        const g = new THREE.Group();
-
-        // Defaults if no customization provided
-        let skinColor = isFemale ? 0xf0c8a0 : 0xe8b882;
-        let clothColor = isFemale ? 0x2d4a1e : 0x3d5a28;
-        let hairColor = isFemale ? 0x2a1a0a : 0x1a1008;
-        let pantColor = 0x4a3c2a;
-
-        if (this.customColors) {
-            if (this.customColors.skin) skinColor = new THREE.Color(this.customColors.skin);
-            if (this.customColors.hair) hairColor = new THREE.Color(this.customColors.hair);
-            if (this.customColors.clothes) clothColor = new THREE.Color(this.customColors.clothes);
-            if (this.customColors.pants) pantColor = new THREE.Color(this.customColors.pants);
-        }
-
-        // Sin emissive. El muñeco anterior se auto-iluminaba (emissiveIntensity
-        // 0.15 del mismo color), y eso es lo que lo hacia ver de plastico y lo
-        // dejaba plano de noche: una persona a oscuras se ve oscura.
-        const mat = (c, r = 0.85) => new THREE.MeshStandardMaterial({ color: c, roughness: r });
-        const piel = mat(skinColor, 0.7);
-        const ropa = mat(clothColor, 0.9);
-        const pantalon = mat(pantColor, 0.9);
-        const pelo = mat(hairColor, 1.0);
-
-        // Todo en espacio LOCAL, con los pies en y=0 y la cabeza terminando en
-        // y=1.0. Proporciones de persona y no de muñeco: la cabeza entra unas
-        // siete veces y media en el cuerpo. Antes entraba cinco, que es la
-        // proporcion de un dibujo animado.
-        const anchoHombro = isFemale ? 0.108 : 0.122;
-        const anchoCadera = isFemale ? 0.085 : 0.080;
-
-        // ── Piernas: articuladas en la CADERA ──────────────────────
-        // Cada pierna es un grupo cuyo origen esta en la cadera y la carne
-        // cuelga hacia abajo. Antes la pierna era una caja y el giro pasaba por
-        // su centro, asi que al caminar la pierna rotaba como una aguja de
-        // reloj clavada en la rodilla. Ahora pivotea donde pivotea una pierna.
-        const hacerPierna = (lado) => {
-            const grupo = new THREE.Group();
-            grupo.position.set(lado * anchoCadera, 0.525, 0);
-
-            const muslo = new THREE.Mesh(new THREE.CapsuleGeometry(0.058, 0.20, 4, 10), pantalon);
-            muslo.position.y = -0.12;
-            const pantorrilla = new THREE.Mesh(new THREE.CapsuleGeometry(0.048, 0.18, 4, 10), pantalon);
-            pantorrilla.position.y = -0.32;
-            grupo.add(muslo, pantorrilla);
-            return grupo;
-        };
-        const legL = hacerPierna(1);
-        const legR = hacerPierna(-1);
-
-        // ── Zapatos ───────────────────────────────────────────────
-        const shoeGeo = new THREE.CapsuleGeometry(0.045, 0.10, 3, 8);
-        const hacerZapato = (lado) => {
-            const z = new THREE.Mesh(shoeGeo, mat(0x24170d, 0.95));
-            z.rotation.x = Math.PI / 2;          // acostado, apuntando adelante
-            z.scale.set(1, 1, 0.75);
-            z.position.set(lado * anchoCadera, 0.045, 0.02);
-            return z;
-        };
-        const shoeL = hacerZapato(1);
-        const shoeR = hacerZapato(-1);
-
-        // ── Torso: pecho y cintura, no un ladrillo ────────────────
-        const torso = new THREE.Group();
-        torso.position.y = 0.525;
-
-        // La altura del pecho esta calculada, no tanteada: la capsula mide
-        // 0.055 de medio cilindro + 0.098 de casquete = 0.153 desde su centro.
-        // Puesta en 0.205 sobre una cadera en 0.525, termina en 0.883; la cabeza
-        // arranca en 0.885. Antes medía 0.173 y llegaba hasta 0.923, o sea que
-        // le tapaba el mentón: por eso la cabeza parecía hundida en los hombros.
-        const pecho = new THREE.Mesh(new THREE.CapsuleGeometry(0.098, 0.11, 5, 12), ropa);
-        pecho.position.y = 0.205;
-        pecho.scale.set(1.22, 1, 0.66);          // hombros anchos, cuerpo chato
-        const cintura = new THREE.Mesh(new THREE.CapsuleGeometry(0.070, 0.11, 4, 12), ropa);
-        cintura.position.y = 0.075;
-        cintura.scale.set(1.12, 1, 0.7);
-        torso.add(pecho, cintura);
-
-        // ── Brazos: articulados en el HOMBRO y pegados al cuerpo ──
-        // Antes colgaban a 0.34 del centro con un torso de medio ancho 0.25:
-        // flotaban separados, como los de un muñeco de palo.
-        const hacerBrazo = (lado) => {
-            const grupo = new THREE.Group();
-            grupo.position.set(lado * anchoHombro, 0.79, 0);
-
-            const superior = new THREE.Mesh(new THREE.CapsuleGeometry(0.038, 0.16, 4, 10), ropa);
-            superior.position.y = -0.10;
-            const antebrazo = new THREE.Mesh(new THREE.CapsuleGeometry(0.032, 0.16, 4, 10), piel);
-            antebrazo.position.y = -0.275;
-            const mano = new THREE.Mesh(new THREE.SphereGeometry(0.038, 8, 6), piel);
-            mano.position.y = -0.385;
-            mano.scale.set(1, 1.1, 0.7);
-            grupo.add(superior, antebrazo, mano);
-            return grupo;
-        };
-        const armL = hacerBrazo(1);
-        const armR = hacerBrazo(-1);
-
-        // ── Cuello y cabeza ───────────────────────────────────────
-        const cuello = new THREE.Mesh(new THREE.CapsuleGeometry(0.030, 0.075, 3, 8), piel);
-        cuello.position.y = 0.875;
-
-        const head = new THREE.Group();
-        head.position.y = 0.965;
-        const craneo = new THREE.Mesh(new THREE.SphereGeometry(0.077, 16, 12), piel);
-        craneo.scale.set(0.92, 1.05, 0.95);      // no es una pelota perfecta
-        const menton = new THREE.Mesh(new THREE.SphereGeometry(0.055, 12, 10), piel);
-        menton.position.set(0, -0.035, 0.012);
-        menton.scale.set(0.95, 0.85, 1.0);
-        const nariz = new THREE.Mesh(new THREE.ConeGeometry(0.016, 0.035, 6), piel);
-        nariz.rotation.x = Math.PI / 2;
-        nariz.position.set(0, -0.005, 0.072);
-        head.add(craneo, menton, nariz);
-
-        // Ojos: esferas hundidas en la cara, con iris
-        const ojoBlanco = new THREE.MeshStandardMaterial({ color: 0xf2ece4, roughness: 0.35 });
-        const iris = new THREE.MeshStandardMaterial({ color: 0x2a1a10, roughness: 0.3 });
-        [-1, 1].forEach(lado => {
-            const ojo = new THREE.Mesh(new THREE.SphereGeometry(0.016, 8, 6), ojoBlanco);
-            ojo.position.set(lado * 0.028, 0.012, 0.062);
-            const pupila = new THREE.Mesh(new THREE.SphereGeometry(0.009, 6, 5), iris);
-            pupila.position.set(lado * 0.028, 0.012, 0.072);
-            head.add(ojo, pupila);
-        });
-
-        // ── Pelo: una capa que sigue el craneo ────────────────────
-        const hair = new THREE.Group();
-        hair.position.y = 0.965;
-        // 0.44 y no 0.62: con 0.62 el pelo bajaba hasta los ojos y parecia un
-        // casco puesto. Frenando antes queda la linea del pelo donde va.
-        const casco = new THREE.Mesh(new THREE.SphereGeometry(0.082, 16, 12,
-            0, Math.PI * 2, 0, Math.PI * 0.44), pelo);
-        casco.scale.set(0.95, 1.04, 0.98);
-        casco.position.y = 0.006;
-        hair.add(casco);
-        if (isFemale) {
-            const melena = new THREE.Mesh(new THREE.CapsuleGeometry(0.045, 0.13, 4, 10), pelo);
-            melena.position.set(0, -0.10, -0.055);
-            melena.scale.set(1.1, 1, 0.7);
-            hair.add(melena);
-            const trenza = new THREE.Mesh(new THREE.CapsuleGeometry(0.022, 0.16, 3, 8), pelo);
-            trenza.position.set(0, -0.20, -0.085);
-            trenza.rotation.x = -0.25;
-            hair.add(trenza);
-        }
-
-        g.add(torso, cuello, head, hair, legL, legR, shoeL, shoeR, armL, armR);
-
+        // El cuerpo sale de personaje.js: el mismo que ven los demas tributos y
+        // el de la vista previa del menu.
+        const pj = Personaje.crear(this.customColors, this.gender);
         const nameTag = this.createNameTag(this.playerName);
         nameTag.position.y = 1.18;
-        g.add(nameTag);
+        pj.raiz.add(nameTag);
 
-        // Escala UNIFORME. Antes era (1.5, 1.7, 1.5): el muñeco salia un 15% mas
-        // ancho de lo que le corresponde a su altura, y eso solo ya lo hacia ver
-        // achaparrado, con piezas redondas o cuadradas.
-        g.scale.setScalar(1.7);
-
-        this.meshParts = { torso, head, hair, legL, legR, armL, armR, shoeL, shoeR, nameTag, cuello };
-
-        this.playerMesh = g;
+        // Los nombres viejos siguen existiendo (el resto del juego los usa).
+        this.meshParts = {
+            personaje: pj, torso: pj.torso, head: pj.cabeza, hair: pj.pelo, cuello: pj.cuello,
+            legL: pj.piernaL.muslo, legR: pj.piernaR.muslo, shoeL: pj.piernaL.tobillo, shoeR: pj.piernaR.tobillo,
+            armL: pj.brazoL.hombro, armR: pj.brazoR.hombro, manoR: pj.brazoR.mano, nameTag,
+        };
+        this.playerMesh = pj.raiz;
         this.playerMesh.visible = false;
-        g.traverse(c => { if (c.isMesh) c.castShadow = true; });
         this.scene.add(this.playerMesh);
     }
 
@@ -2085,92 +2014,26 @@ class RealWorldSim {
     // ANIMATION
     // ─────────────────────────────────────────────
     animatePlayerMesh(isMoving, isCrouching, isSprinting, isSwimming, dt) {
-        if (!this.playerMesh || !this.playerMesh.visible) return;
-        const p = this.meshParts;
-        if (!p.legL) return;
-
-        // Las alturas de reposo de cada pieza, escritas UNA vez. Antes estaban
-        // sueltas por el animador (0.60 el torso, 0.87 la cabeza) y tenian que
-        // coincidir de memoria con las que usaba el constructor: cambiar las
-        // proporciones del muñeco en un lado lo desarmaba en el otro.
-        const ALTURA = { cadera: 0.525, torso: 0.525, cuello: 0.875, cabeza: 0.965, zapato: 0.045 };
-
-        // Transition Swimming State (Smooth rotation to horizontal)
-        const swimSpeed = 10 * dt;
-        const targetRotX = isSwimming ? -Math.PI / 2.2 : 0;
-        this.playerMesh.rotation.x += (targetRotX - this.playerMesh.rotation.x) * swimSpeed;
-
-        // Advance animation clock
-        const freq = isSwimming ? 10 : (isSprinting ? 9 : (isCrouching ? 4 : 6));
-        if (isMoving || isSwimming) {
-            this.animTime += dt * freq;
-            if (!isSwimming) { // No footsteps in water
-                this.footstepTime += dt * (isSprinting ? 1.5 : 1.0);
-                if (this.footstepTime > 0.35) {
-                    this.playSound('step', isSprinting ? 0.35 : 0.2);
-                    this.footstepTime = 0;
-                }
+        // Pasos: suenan aunque el cuerpo no se vea (primera persona).
+        if (isMoving && !isSwimming) {
+            this.footstepTime += dt * (isSprinting ? 1.5 : 1.0);
+            if (this.footstepTime > 0.35) {
+                this.playSound('step', isSprinting ? 0.35 : 0.2);
+                this.footstepTime = 0;
             }
         } else {
-            this.animTime *= 0.75;
             this.footstepTime = 0;
         }
-
-        const swing = Math.sin(this.animTime);
-
-        if (isSwimming) {
-            // CRAWL Swimming Animation
-            const crawlCycle = this.animTime * 0.8;
-            p.armL.rotation.x = Math.sin(crawlCycle) * 1.8;
-            p.armR.rotation.x = Math.sin(crawlCycle + Math.PI) * 1.8;
-            p.legL.rotation.x = Math.sin(crawlCycle * 2) * 0.3;
-            p.legR.rotation.x = Math.sin(crawlCycle * 2 + Math.PI) * 0.3;
-
-            p.torso.position.y = ALTURA.torso;
-            p.head.position.y = ALTURA.cabeza;
-            p.hair.position.y = ALTURA.cabeza;
-            if (p.cuello) p.cuello.position.y = ALTURA.cuello;
-            // Las caderas tambien vuelven a su lugar. Si no, entrando al agua
-            // agachado quedaban abajo para siempre: el cuerpo se estiraba y las
-            // piernas le salian del medio del torso.
-            p.legL.position.y = ALTURA.cadera;
-            p.legR.position.y = ALTURA.cadera;
-            p.shoeL.position.y = ALTURA.zapato;
-            p.shoeR.position.y = ALTURA.zapato;
-        } else {
-            const legSwing = swing * (isSprinting ? 0.55 : (isCrouching ? 0.30 : 0.42));
-            const armSwing = swing * (isSprinting ? 0.50 : (isCrouching ? 0.18 : 0.35));
-
-            p.legL.rotation.x = legSwing;
-            p.legR.rotation.x = -legSwing;
-
-            // Agachado baja TODO el cuerpo y las caderas con el. Antes bajaba
-            // solo las piernas y los zapatos, cada uno por su cuenta, asi que
-            // al agacharse el muñeco se desarmaba en piezas sueltas.
-            const bajada = isCrouching ? 0.10 : 0;
-            const caderaY = ALTURA.cadera - bajada;
-            p.legL.position.y += (caderaY - p.legL.position.y) * 0.2;
-            p.legR.position.y += (caderaY - p.legR.position.y) * 0.2;
-            p.shoeL.position.y += (ALTURA.zapato - p.shoeL.position.y) * 0.2;
-            p.shoeR.position.y += (ALTURA.zapato - p.shoeR.position.y) * 0.2;
-
-            p.armL.rotation.x = -armSwing;
-            p.armR.rotation.x = armSwing;
-
-            const bob = Math.abs(swing) * (isSprinting ? 0.012 : (isMoving ? 0.005 : 0));
-            p.torso.position.y = ALTURA.torso - bajada + bob;
-            p.head.position.y = ALTURA.cabeza - bajada + bob;
-            p.hair.position.y = ALTURA.cabeza - bajada + bob;
-            if (p.cuello) p.cuello.position.y = ALTURA.cuello - bajada + bob;
-        }
-
-        p.torso.rotation.x = 0;
-        p.head.rotation.x = 0;
-        // Escala uniforme. Esta linea ponia (1.5, 1.7, 1.5) en CADA cuadro:
-        // ensanchaba al muñeco un 15% respecto de su altura y deshacia
-        // cualquier arreglo hecho al construirlo, un cuadro despues.
-        this.playerMesh.scale.setScalar(1.7);
+        const pj = this.meshParts && this.meshParts.personaje;
+        if (!pj || !this.playerMesh.visible) return;
+        const item = this.inventory[this.activeSlot];
+        Personaje.animar(pj, {
+            mueve: isMoving, corre: isSprinting, agachado: isCrouching, nadando: isSwimming,
+            enAire: !this.player.isOnGround && !isSwimming && !this.isClimbing,
+            cargando: this.isCharging, arma: item ? item.type : '',
+        }, dt);
     }
+
     // ─────────────────────────────────────────────
     // SPATIAL HASH
     // ─────────────────────────────────────────────
@@ -2201,11 +2064,30 @@ class RealWorldSim {
     createWorld() {
         const textures = this.generateTextures();
 
-        // Ground
-        const groundGeo = new THREE.CircleGeometry(this.arenaRadius, 64);
-        const groundMat = new THREE.MeshStandardMaterial({ map: textures.grass, roughness: 1, side: THREE.DoubleSide });
+        // Ground: una malla de 1240 m con un vertice cada 5 m, levantada con el
+        // relieve. Antes era un disco plano: toda la arena era una mesa.
+        const lado = this.arenaRadius * 2 + 40, divisiones = 248;
+        const groundGeo = new THREE.PlaneGeometry(lado, lado, divisiones, divisiones);
+        groundGeo.rotateX(-Math.PI / 2);
+        const pos = groundGeo.attributes.position;
+        for (let i = 0; i < pos.count; i++) pos.setY(i, alturaTerreno(pos.getX(i), pos.getZ(i)));
+        groundGeo.computeVertexNormals();
+        // Un tono mas seco en lo alto de las colinas: se leen las formas de lejos.
+        const colores = new Float32Array(pos.count * 3);
+        // y las laderas empinadas mas oscuras (tierra y sombra): el pasto era tan
+        // parejo que una colina de 40 m se veia plana.
+        for (let i = 0; i < pos.count; i++) {
+            const x = pos.getX(i), z = pos.getZ(i), y = pos.getY(i);
+            const h = Math.min(1, y / 40);
+            const pendiente = Math.min(1, Math.hypot(alturaTerreno(x + 2, z) - y, alturaTerreno(x, z + 2) - y) / 1.2);
+            const luz = 1 - pendiente * 0.38;
+            colores[i * 3] = (0.9 + h * 0.25 + pendiente * 0.12) * luz;
+            colores[i * 3 + 1] = (0.95 + h * 0.08) * luz;
+            colores[i * 3 + 2] = (0.88 - h * 0.3) * luz;
+        }
+        groundGeo.setAttribute('color', new THREE.BufferAttribute(colores, 3));
+        const groundMat = new THREE.MeshStandardMaterial({ map: textures.grass, roughness: 1, vertexColors: true });
         const ground = new THREE.Mesh(groundGeo, groundMat);
-        ground.rotation.x = -Math.PI / 2;
         ground.receiveShadow = true;
         this.scene.add(ground);
         this.ground = ground;
@@ -2348,6 +2230,7 @@ class RealWorldSim {
 
             wg.position.set(wx, 0, wz);
             wg.rotation.y = (x * 3.7 + z * 1.3) % (Math.PI * 2); // pseudo-random angle
+            Personaje.fundir(wg);   // doce tablas y herrajes: una sola malla
             wg.traverse(c => { if (c.isMesh) { c.castShadow = true; c.receiveShadow = true; } });
             this.scene.add(wg);
             this.weaponItems.push({ mesh: wg, x: wx, z: wz, type, icon });
@@ -2503,19 +2386,20 @@ class RealWorldSim {
         mesh.castShadow = false;
 
         const dummy = new THREE.Object3D();
+        const azar = azarConSemilla(this.semilla + 1);
         for (let i = 0; i < count; i++) {
-            const t = Math.random();
+            const t = azar();
             const pos = this.riverCurve.getPoint(t);
-            const side = (Math.random() - 0.5) * 110;
+            const side = (azar() - 0.5) * 110;
 
             // Submerged rocks in the trench bottom
             if (Math.abs(side) < 30) {
-                const rx = pos.x + (Math.random() - 0.5) * 10;
+                const rx = pos.x + (azar() - 0.5) * 10;
                 const rz = pos.z + side;
-                const scale = 0.8 + Math.random() * 2.0;
+                const scale = 0.8 + azar() * 2.0;
                 dummy.position.set(rx, -14.8, rz);
                 dummy.scale.set(scale, scale * 0.5, scale);
-                dummy.rotation.set(0, Math.random() * Math.PI, 0);
+                dummy.rotation.set(0, azar() * Math.PI, 0);
                 dummy.updateMatrix();
                 mesh.setMatrixAt(i, dummy.matrix);
                 // These are decorative only — no collision needed
@@ -2523,14 +2407,14 @@ class RealWorldSim {
             }
 
             // Bank rocks (jumpable)
-            const scale = 0.5 + Math.random() * 1.4;
-            const rx = pos.x + (Math.random() - 0.5) * 15;
+            const scale = 0.5 + azar() * 1.4;
+            const rx = pos.x + (azar() - 0.5) * 15;
             const rz = pos.z + side;
             const rockH = scale * 0.5; // top surface height
 
             dummy.position.set(rx, rockH * 0.5, rz);
             dummy.scale.set(scale, scale * 0.6, scale);
-            dummy.rotation.set(Math.random() * 0.4, Math.random() * Math.PI, Math.random() * 0.4);
+            dummy.rotation.set(azar() * 0.4, azar() * Math.PI, azar() * 0.4);
             dummy.updateMatrix();
             mesh.setMatrixAt(i, dummy.matrix);
 
@@ -2561,6 +2445,45 @@ class RealWorldSim {
         }
     }
 
+    // Miles de instancias (arboles, arbustos) repartidas en parcelas de 150 m.
+    // Un InstancedMesh se dibuja ENTERO o no se dibuja: con los 3.500 arboles en
+    // uno solo, la placa de video los procesaba todos en cada cuadro -- tambien
+    // los de atras de la camara y otra vez para las sombras (2 millones de
+    // triangulos). Partidos, lo que no esta a la vista ni en el recuadro de la
+    // sombra se salta solo.
+    repartirEnParcelas(geo, mat, items, opciones = {}) {
+        const lado = 250, grupos = new Map();
+        items.forEach((it, i) => {
+            const k = Math.floor((it.x + 700) / lado) * 100 + Math.floor((it.z + 700) / lado);
+            if (!grupos.has(k)) grupos.set(k, []);
+            grupos.get(k).push(i);
+        });
+        const lugar = new Array(items.length);
+        for (const indices of grupos.values()) {
+            const im = new THREE.InstancedMesh(geo, mat, indices.length);
+            indices.forEach((i, j) => { im.setMatrixAt(j, items[i].m); lugar[i] = { mesh: im, indice: j }; });
+            im.castShadow = !!opciones.sombra;
+            im.receiveShadow = !!opciones.recibe;
+            im.computeBoundingSphere();
+            this.scene.add(im);
+            // Lo chico (flores, ramas, arbustos) no se dibuja lejos: a 250 m una
+            // flor es menos de un pixel y la niebla ya la tapo.
+            if (opciones.lejos) (this.parcelasChicas = this.parcelasChicas || []).push({ im, lejos: opciones.lejos });
+        }
+        return lugar;
+    }
+
+    esconderLoLejano() {
+        const ahora = performance.now();
+        if (!this.parcelasChicas || ahora - (this.ultimoLejano || 0) < 400) return;
+        this.ultimoLejano = ahora;
+        const p = this.player.position;
+        for (const { im, lejos } of this.parcelasChicas) {
+            const c = im.boundingSphere;
+            im.visible = Math.hypot(c.center.x - p.x, c.center.z - p.z) - c.radius < lejos;
+        }
+    }
+
     // ─────────────────────────────────────────────
     // FOREST
     // ─────────────────────────────────────────────
@@ -2575,131 +2498,139 @@ class RealWorldSim {
         const leavesMat = new THREE.MeshStandardMaterial({ color: 0x1a451b });
         const pineLeavesMat = new THREE.MeshStandardMaterial({ color: 0x2d5a27 });
 
-        const trunkInst = new THREE.InstancedMesh(trunkGeo, trunkMat, realCount);
-        const leavesInst = new THREE.InstancedMesh(leavesGeo, leavesMat, realCount);
-        const pineTrunkInst = new THREE.InstancedMesh(pineTrunkGeo, trunkMat, realCount);
-        const pineLeavesInst = new THREE.InstancedMesh(pineLeavesGeo, pineLeavesMat, realCount);
-
-        trunkInst.castShadow = false; leavesInst.castShadow = false;
-        pineTrunkInst.castShadow = true; pineLeavesInst.castShadow = true;
+        const tipos = { trunk: [], leaves: [], pineTrunk: [], pineLeaves: [] };
 
         const dummy = new THREE.Object3D();
         let reg = 0, pine = 0;
+        // OJO: el orden de las llamadas a azar() es parte del formato. Si se
+        // agrega una, hay que agregarla igual en mundo_arena.bosque().
+        const azar = azarConSemilla(this.semilla);
 
         for (let i = 0; i < realCount; i++) {
-            const angle = Math.random() * Math.PI * 2;
-            const dist = 40 + Math.random() * (this.arenaRadius - 80);
+            const angle = azar() * Math.PI * 2;
+            const dist = 40 + azar() * (this.arenaRadius - 80);
             const x = Math.cos(angle) * dist, z = Math.sin(angle) * dist;
             const riverZ = Math.sin(x / 150) * 120 + 350;
             if (Math.abs(z - riverZ) < 60) { i--; continue; }
 
-            const isPine = Math.random() > 0.5;
+            const isPine = azar() > 0.5;
             let h = 1.0;
+            const base = alturaTerreno(x, z) - 0.3;   // un poco enterrado: en una ladera no flota
             if (isPine) {
-                h = 15 + Math.random() * 10;
-                dummy.position.set(x, h / 2, z); dummy.scale.set(1, h, 1); dummy.rotation.set(0, 0, 0); dummy.updateMatrix();
-                pineTrunkInst.setMatrixAt(pine, dummy.matrix);
-                dummy.position.set(x, h, z); dummy.scale.set(1.5, 0.4, 1.5); dummy.updateMatrix();
-                pineLeavesInst.setMatrixAt(pine, dummy.matrix);
+                h = 15 + azar() * 10;
+                dummy.position.set(x, base + h / 2, z); dummy.scale.set(1, h, 1); dummy.rotation.set(0, 0, 0); dummy.updateMatrix();
+                tipos.pineTrunk.push({ x, z, m: dummy.matrix.clone() });
+                dummy.position.set(x, base + h, z); dummy.scale.set(1.5, 0.4, 1.5); dummy.updateMatrix();
+                tipos.pineLeaves.push({ x, z, m: dummy.matrix.clone() });
                 pine++;
             } else {
-                h = 5.0 + Math.random() * 10.0;
-                dummy.position.set(x, h / 2, z); dummy.scale.set(1, h, 1); dummy.rotation.set(0, 0, 0); dummy.updateMatrix();
-                trunkInst.setMatrixAt(reg, dummy.matrix);
-                dummy.position.set(x, h + 4, z); dummy.scale.set(1, 1, 1); dummy.updateMatrix();
-                leavesInst.setMatrixAt(reg, dummy.matrix);
+                h = 5.0 + azar() * 10.0;
+                dummy.position.set(x, base + h / 2, z); dummy.scale.set(1, h, 1); dummy.rotation.set(0, 0, 0); dummy.updateMatrix();
+                tipos.trunk.push({ x, z, m: dummy.matrix.clone() });
+                dummy.position.set(x, base + h + 4, z); dummy.scale.set(1, 1, 1); dummy.updateMatrix();
+                tipos.leaves.push({ x, z, m: dummy.matrix.clone() });
                 reg++;
             }
-            const tree = { type: 'tree', x, z, r: 0.8, h: h, isPine: isPine };
+            const tree = { type: 'tree', x, z, r: 0.8, h: h, isPine: isPine, base: base + 0.3 };
             this.forestData.push(tree);
             this.addToSpatialHash(x, z, tree);
         }
-        this.scene.add(trunkInst, leavesInst, pineTrunkInst, pineLeavesInst);
+        this.repartirEnParcelas(trunkGeo, trunkMat, tipos.trunk);
+        this.repartirEnParcelas(leavesGeo, leavesMat, tipos.leaves);
+        this.repartirEnParcelas(pineTrunkGeo, trunkMat, tipos.pineTrunk, { sombra: true });
+        this.repartirEnParcelas(pineLeavesGeo, pineLeavesMat, tipos.pineLeaves, { sombra: true });
     }
 
     // ─────────────────────────────────────────────
     // ENVIRONMENT DETAILS (Bushes & Twigs)
     // ─────────────────────────────────────────────
     createEnvironmentDetails(barkTex) {
+        const azar = azarConSemilla(this.semilla + 2);
         // Bushes: spheres of different sizes and greens
         const bushCount = 4000;
         const bushGeo = new THREE.SphereGeometry(1, 8, 8);
         const bushColors = [0x224411, 0x11330a, 0x334a1a];
 
         // Since different colors, we split bushes into 3 InstancedMeshes
-        const bushInsts = bushColors.map(c => new THREE.InstancedMesh(bushGeo, new THREE.MeshStandardMaterial({ color: c, roughness: 1 }), Math.floor(bushCount / 3)));
+        const bushMats = bushColors.map(c => new THREE.MeshStandardMaterial({ color: c, roughness: 1 }));
 
         // Flowers
         const flowerCount = 3000;
         const flowerGeo = new THREE.DodecahedronGeometry(0.3, 0);
         const flowerColors = [0xff2255, 0xffbb00, 0x55aaff, 0xdd55ff];
-        const flowerInsts = flowerColors.map(c => new THREE.InstancedMesh(flowerGeo, new THREE.MeshStandardMaterial({ color: c, roughness: 0.8 }), Math.floor(flowerCount / 4)));
+        const flowerMats = flowerColors.map(c => new THREE.MeshStandardMaterial({ color: c, roughness: 0.8 }));
 
         // Twigs: small cylinders
         const twigCount = 1500;
         const twigGeo = new THREE.CylinderGeometry(0.04, 0.04, 1, 6);
-        const twigInst = new THREE.InstancedMesh(twigGeo, new THREE.MeshStandardMaterial({ color: 0x4a3a2a, roughness: 1 }), twigCount);
+        const twigMat = new THREE.MeshStandardMaterial({ color: 0x4a3a2a, roughness: 1 });
+        const ramas = [];
 
         const dummy = new THREE.Object3D();
 
         // Place Bushes
         for (let i = 0; i < 3; i++) {
+            const lista = [];
             for (let j = 0; j < Math.floor(bushCount / 3); j++) {
-                const angle = Math.random() * Math.PI * 2;
-                const dist = 30 + Math.random() * (this.arenaRadius - 60);
+                const angle = azar() * Math.PI * 2;
+                const dist = 30 + azar() * (this.arenaRadius - 60);
                 const x = Math.cos(angle) * dist, z = Math.sin(angle) * dist;
                 const riverZ = Math.sin(x / 150) * 120 + 350;
                 if (Math.abs(z - riverZ) < 50) { j--; continue; }
 
-                const s = 0.5 + Math.random() * 2.0;
-                dummy.position.set(x, s * 0.4, z);
+                const s = 0.5 + azar() * 2.0;
+                dummy.position.set(x, alturaTerreno(x, z) + s * 0.4, z);
                 dummy.scale.set(s, s * 0.8, s);
-                dummy.rotation.set(0, Math.random() * Math.PI, 0);
+                dummy.rotation.set(0, azar() * Math.PI, 0);
                 dummy.updateMatrix();
-                bushInsts[i].setMatrixAt(j, dummy.matrix);
+                lista.push({ x, z, m: dummy.matrix.clone() });
             }
-            this.scene.add(bushInsts[i]);
+            this.repartirEnParcelas(bushGeo, bushMats[i], lista, { lejos: 260 });
         }
 
         // Place Flowers
         for (let i = 0; i < 4; i++) {
+            const lista = [];
             for (let j = 0; j < Math.floor(flowerCount / 4); j++) {
-                const angle = Math.random() * Math.PI * 2;
-                const dist = 30 + Math.random() * (this.arenaRadius - 60);
+                const angle = azar() * Math.PI * 2;
+                const dist = 30 + azar() * (this.arenaRadius - 60);
                 const x = Math.cos(angle) * dist, z = Math.sin(angle) * dist;
                 const riverZ = Math.sin(x / 150) * 120 + 350;
                 if (Math.abs(z - riverZ) < 45) { j--; continue; }
 
-                const s = 0.4 + Math.random() * 0.4;
-                dummy.position.set(x, 0.1, z);
+                const s = 0.4 + azar() * 0.4;
+                dummy.position.set(x, alturaTerreno(x, z) + 0.1, z);
                 dummy.scale.set(s, s, s);
-                dummy.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI);
+                dummy.rotation.set(azar() * Math.PI, azar() * Math.PI, azar() * Math.PI);
                 dummy.updateMatrix();
-                flowerInsts[i].setMatrixAt(j, dummy.matrix);
+                lista.push({ x, z, m: dummy.matrix.clone() });
             }
-            this.scene.add(flowerInsts[i]);
+            this.repartirEnParcelas(flowerGeo, flowerMats[i], lista, { lejos: 120 });
         }
 
         // Place Twigs
         for (let i = 0; i < twigCount; i++) {
-            const angle = Math.random() * Math.PI * 2;
-            const dist = 30 + Math.random() * (this.arenaRadius - 60);
+            const angle = azar() * Math.PI * 2;
+            const dist = 30 + azar() * (this.arenaRadius - 60);
             const x = Math.cos(angle) * dist, z = Math.sin(angle) * dist;
             const riverZ = Math.sin(x / 150) * 120 + 350;
             if (Math.abs(z - riverZ) < 40) { i--; continue; }
 
-            const s = 0.5 + Math.random();
-            dummy.position.set(x, 0.05, z);
+            const s = 0.5 + azar();
+            dummy.position.set(x, alturaTerreno(x, z) + 0.05, z);
             dummy.scale.set(1, s, 1);
-            dummy.rotation.set(Math.PI / 2, Math.random() * Math.PI, Math.random() * 0.5);
+            dummy.rotation.set(Math.PI / 2, azar() * Math.PI, azar() * 0.5);
             dummy.updateMatrix();
-            twigInst.setMatrixAt(i, dummy.matrix);
+            ramas.push({ x, z, m: dummy.matrix.clone() });
 
             // Store metadata for picking up
             this.environmentMeshData.twigs.push({ x, z, originalIndex: i, collected: false });
         }
-        this.twigInst = twigInst;
-        this.scene.add(twigInst);
+        // Cada rama recuerda en que parcela y en que lugar quedo, para poder
+        // "sacarla" al levantarla.
+        const lugares = this.repartirEnParcelas(twigGeo, twigMat, ramas, { lejos: 120 });
+        this.environmentMeshData.twigs.forEach((t, i) => { t.mesh = lugares[i].mesh; t.indice = lugares[i].indice; });
+        this.twigInst = true;
     }
 
     // ─────────────────────────────────────────────
@@ -2739,15 +2670,33 @@ class RealWorldSim {
         return g;
     }
 
-    spawnAnimal(type) {
-        const angle = Math.random() * Math.PI * 2;
-        const dist = 50 + Math.random() * (this.arenaRadius - 100);
-        const x = Math.cos(angle) * dist, z = Math.sin(angle) * dist;
-        const riverZ = Math.sin(x / 150) * 120 + 350;
-        if (Math.abs(z - riverZ) < 80) return;
+    // `cerca` = {x, z}: donde buscarle lugar (por defecto, el centro de la
+    // arena). Antes salian todos entre 50 y 550 metros del centro repartidos en
+    // un millon de metros cuadrados: uno podia jugar una ronda entera sin cruzar
+    // un solo conejo. Ahora se amontonan donde se juega, y el sorteo se repite
+    // si cae en el rio en vez de perder el animal.
+    spawnAnimal(type, cerca = null) {
+        const cx = cerca ? cerca.x : 0, cz = cerca ? cerca.z : 0;
+        const maximo = cerca ? 140 : this.arenaRadius - 120;
+        let x = 0, z = 0, sirve = false;
+        for (let intento = 0; intento < 12 && !sirve; intento++) {
+            const angle = Math.random() * Math.PI * 2;
+            // Plano sobre el radio, no sobre el area: asi la cantidad por metro
+            // cuadrado baja hacia el borde y en el centro, donde se juega,
+            // siempre hay algo cerca (con el azar sobre el area quedaban todos
+            // pegados al alambrado).
+            const dist = (cerca ? 25 : 8) + Math.random() * maximo;
+            x = cx + Math.cos(angle) * dist;
+            z = cz + Math.sin(angle) * dist;
+            const riverZ = Math.sin(x / 150) * 120 + 350;
+            sirve = Math.abs(z - riverZ) >= 80 && Math.hypot(x, z) < this.arenaRadius - 30;
+        }
+        if (!sirve) return;
 
         const mesh = (type === 'rabbit' ? this.createRabbit() : this.createDeer());
-        mesh.position.set(x, 0, z);
+        // un animal son siete u ocho piezas quietas entre si: fundido es una
+        Personaje.fundir(mesh);
+        mesh.position.set(x, alturaTerreno(x, z), z);
         this.scene.add(mesh);
         this.animals.push({
             mesh, type, state: 'idle', t: 0,
@@ -2761,16 +2710,20 @@ class RealWorldSim {
 
     updateAnimalSpawning(dt) {
         this.animalSpawnTimer += dt;
-        if (this.animalSpawnTimer >= 30) {
+        if (this.animalSpawnTimer >= 15) {
             this.animalSpawnTimer = 0;
-            for (let i = 0; i < 5; i++) {
-                this.spawnAnimal(Math.random() > 0.6 ? 'deer' : 'rabbit');
+            // Alrededor del jugador, no en cualquier rincon: los que aparecen a
+            // 500 metros no los ve nadie. Con tope: sin el, a los pocos minutos
+            // habia miles, y cada uno se dibuja aunque este lejos.
+            const cerca = { x: this.player.position.x, z: this.player.position.z };
+            for (let i = 0; i < 8 && this.animals.length < RealWorldSim.MAX_ANIMALES; i++) {
+                this.spawnAnimal(Math.random() > 0.6 ? 'deer' : 'rabbit', cerca);
             }
         }
     }
     createAnimals() {
-        for (let i = 0; i < 100; i++) this.spawnAnimal('rabbit');
-        for (let i = 0; i < 50; i++) this.spawnAnimal('deer');
+        for (let i = 0; i < 150; i++) this.spawnAnimal('rabbit');
+        for (let i = 0; i < 70; i++) this.spawnAnimal('deer');
     }
     _unused_createAnimals() {
         const createRabbit = () => {
@@ -2819,7 +2772,7 @@ class RealWorldSim {
             if (Math.abs(z - riverZ) < 80) { i--; continue; }
 
             const mesh = createRabbit();
-            mesh.position.set(x, 0, z);
+            mesh.position.set(x, alturaTerreno(x, z), z);
             this.scene.add(mesh);
             this.animals.push({
                 mesh, type: 'rabbit', state: 'idle', t: 0,
@@ -2839,7 +2792,7 @@ class RealWorldSim {
             if (Math.abs(z - riverZ) < 80) { i--; continue; }
 
             const mesh = createDeer();
-            mesh.position.set(x, 0, z);
+            mesh.position.set(x, alturaTerreno(x, z), z);
             this.scene.add(mesh);
             this.animals.push({
                 mesh, type: 'deer', state: 'idle', t: 0,
@@ -2853,7 +2806,16 @@ class RealWorldSim {
     // ANIMAL AI
     // ─────────────────────────────────────────────
     updateAnimals(dt) {
+        // Los lejanos no se dibujan (a 200 m un conejo no se ve, pero se dibujaba)
+        const yo = this.player.position;
         for (const a of this.animals) {
+            const p = a.mesh.position;
+            a.mesh.visible = Math.abs(p.x - yo.x) < 200 && Math.abs(p.z - yo.z) < 200;
+        }
+        for (const a of this.animals) {
+            // Los que no se ven tampoco piensan: con doscientos animales, buscar
+            // arboles alrededor de cada uno, todos los cuadros, se nota.
+            if (!a.mesh.visible) continue;
             const distToPlayer = a.mesh.position.distanceTo(this.player.position);
             a.t -= dt;
 
@@ -2889,9 +2851,8 @@ class RealWorldSim {
                 const vz = Math.cos(a.rot) * speed;
 
                 // Procedural Hop for rabbits
-                if (a.type === 'rabbit') {
-                    a.mesh.position.y = Math.abs(Math.sin(performance.now() * 0.01)) * 0.4;
-                }
+                const sueloAnimal = alturaTerreno(a.mesh.position.x, a.mesh.position.z);
+                a.mesh.position.y = sueloAnimal + (a.type === 'rabbit' ? Math.abs(Math.sin(performance.now() * 0.01)) * 0.4 : 0);
 
                 a.mesh.position.x += vx;
                 a.mesh.position.z += vz;
@@ -2937,7 +2898,7 @@ class RealWorldSim {
                     a.targetRot += Math.PI; // turn around
                 }
             } else {
-                a.mesh.position.y *= 0.8; // settle to ground
+                a.mesh.position.y = alturaTerreno(a.mesh.position.x, a.mesh.position.z); // settle to ground
             }
         }
     }
@@ -2952,6 +2913,10 @@ class RealWorldSim {
             drawFn(canvas.getContext('2d'));
             const tex = new THREE.CanvasTexture(canvas);
             tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+            // Filtrado anisotropico: el pasto visto de costado, a lo lejos, deja
+            // de ser una mancha borrosa.
+            tex.anisotropy = this.renderer ? this.renderer.capabilities.getMaxAnisotropy() : 1;
+            tex.colorSpace = THREE.SRGBColorSpace;
             return tex;
         };
 
@@ -2987,20 +2952,34 @@ class RealWorldSim {
     // ─────────────────────────────────────────────
     // UPDATE
     // ─────────────────────────────────────────────
+    // Todo detenido hasta que el servidor diga que la ronda empezo.
+    mundoCongelado() {
+        return !!(this.red && this.red.fase === 'espera');
+    }
+
     update() {
         if (!this.simulationRunning || this._isDead) return;
 
         const dt = Math.min(this.clock.getDelta(), 0.05);
 
-        // ── 0. Countdown State ──────────────────────────
-        if (this.isCountdownActive) {
+        // ── 0. Mundo quieto: antes de empezar y en la cuenta ──
+        // En linea, mientras la partida no arranca (fase "espera") NADA se
+        // mueve: ni el reloj del dia, ni los animales, ni el jugador. Antes se
+        // podia recorrer la arena esperando a un amigo y se llegaba a la ronda
+        // muerto de hambre, de noche y lejos del pedestal.
+        const congelado = this.mundoCongelado();
+        if (this.isCountdownActive || congelado) {
             // Can look around, but NOT move or starve
             this.player.rotationY -= this.mouse.x;
             this.player.rotationX -= this.mouse.y;
             this.player.rotationX = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, this.player.rotationX));
             this.mouse.x = 0; this.mouse.y = 0;
 
-            this.updateDayNight(dt);
+            // Si se congelo con el arco cargado, se suelta la cuerda (el
+            // mouseup no dispara mientras todo esta quieto).
+            if (this.isCharging) { this.isCharging = false; this.updateCharge(dt); }
+            // dt 0: el sol y el cielo se pintan igual, pero la hora no avanza.
+            this.updateDayNight(0);
             this.updateFOV(dt);
             this.updateAudio(dt);
             this.updateCamera(this.player.height);
@@ -3053,12 +3032,12 @@ class RealWorldSim {
                 // Pine leaves (sphere) start at h - 4. Regular leaves (cone) start at h - 1.
                 // We leave a small extra buffer so the camera doesn't clip into leaves at all.
                 const leavesOffset = this.climbingTreePos.isPine ? 4.8 : 1.8;
-                maxH = this.climbingTreePos.h - leavesOffset;
+                maxH = (this.climbingTreePos.base || 0) + this.climbingTreePos.h - leavesOffset;
             }
             this.player.position.y = Math.min(this.player.position.y, maxH + currentHeight);
 
             // Exit if reached floor
-            const groundY = 0;
+            const groundY = alturaTerreno(this.player.position.x, this.player.position.z);
             if (this.player.position.y < groundY + currentHeight + 0.1) {
                 this.exitClimb();
                 this.player.position.y = groundY + currentHeight;
@@ -3143,7 +3122,7 @@ class RealWorldSim {
         this.animatePlayerMesh(isMoving, this.player.isCrouching, this.isSprinting, this.player.isSwimming || false, dt);
 
         // Vertical physics
-        let groundY = 0;
+        let groundY = alturaTerreno(this.player.position.x, this.player.position.z);
         for (const p of this.pedestals) {
             const dx = this.player.position.x - p.x, dz = this.player.position.z - p.z;
             if (dx * dx + dz * dz < p.r * p.r) { groundY = p.h; break; }
@@ -3201,6 +3180,9 @@ class RealWorldSim {
         }
 
         const baseY = groundY + currentHeight;
+        // Bajando una ladera se sigue pegado al piso (no se sale volando a cada paso).
+        if (this.player.isOnGround && this.player.position.y > baseY + 0.12 && this.player.position.y < baseY + 0.9
+            && this.player.verticalVelocity <= 0) this.player.position.y = baseY;
         if (this.player.isOnGround && this.player.position.y > baseY + 0.12) this.player.isOnGround = false;
         if (this.keys[' '] && this.player.isOnGround) {
             this.player.verticalVelocity = 0.26;
@@ -3231,8 +3213,17 @@ class RealWorldSim {
         // Rotation: Sun rises in East (+X), sets in West (-X)
         // angle 0 = sunrise, angle PI/2 = noon, angle PI = sunset
         const radius = 600;
-        const sunX = Math.cos(angle) * radius;
-        const sunY = Math.sin(angle) * radius;
+        let sunX = Math.cos(angle) * radius;
+        let sunY = Math.sin(angle) * radius;
+        const dayFactorSol = Math.max(0, Math.sin(angle));
+        // La luna sale del lado opuesto: arriba cuando el sol esta abajo.
+        const moonFactor = Math.max(0, -Math.sin(angle));
+        if (!this.cielo) this.crearCieloNocturno();
+        // De noche, la MISMA luz que hace de sol pasa a ser la luna: azulada,
+        // mas debil y con sombras. Dos luces con sombra serian el doble de caras
+        // en una maquina floja, y nunca estan las dos arriba a la vez.
+        const esNoche = moonFactor > dayFactorSol;
+        if (esNoche) { sunX = -sunX; sunY = -sunY; }
 
         // La luz VIAJA CON EL JUGADOR. Antes estaba clavada en un punto fijo del
         // mundo mientras su objetivo seguia al jugador, asi que al alejarse del
@@ -3240,7 +3231,7 @@ class RealWorldSim {
         // abarcar la arena entera para no dejarlo afuera. Poniendola siempre a
         // 250 unidades del jugador, en la DIRECCION del sol, la sombra sale
         // igual (la direccion es lo que se ve) y el recuadro puede ser chico.
-        const dx = sunX, dy = sunY, dz = 150;
+        const dx = sunX, dy = sunY, dz = esNoche ? -150 : 150;
         const largo = Math.hypot(dx, dy, dz) || 1;
         const px = this.player ? this.player.position.x : 0;
         const pz = this.player ? this.player.position.z : 0;
@@ -3248,18 +3239,26 @@ class RealWorldSim {
         this.sun.position.set(px + (dx / largo) * D, (dy / largo) * D, pz + (dz / largo) * D);
 
         // Intensity
-        const dayFactor = Math.max(0, Math.sin(angle)); // 1 at noon, 0 at night
-        this.sun.intensity = dayFactor * 1.5;
-        this.ambientLight.intensity = 0.05 + dayFactor * 0.55;
-        this.hemiLight.intensity = 0.05 + dayFactor * 0.55;
+        const dayFactor = dayFactorSol; // 1 at noon, 0 at night
+        // Cerca del horizonte la luz se apaga del todo: asi el cambio de sol a
+        // luna no da un salto de direccion con la luz prendida.
+        const lunaLuz = Math.min(1, moonFactor * 2.5);
+        this.sun.intensity = esNoche ? lunaLuz * 0.62 : dayFactor * 1.5;
+        // Antes la noche tenia 0.05 de ambiente: negro total, no se veia ni el
+        // arbol de enfrente. Con la luna hay un relleno azul tenue.
+        this.ambientLight.intensity = 0.07 + dayFactor * 0.5 + lunaLuz * 0.1;
+        this.hemiLight.intensity = 0.06 + dayFactor * 0.5 + lunaLuz * 0.22;
+        this.hemiLight.color.setRGB(0.74 + 0.0 * dayFactor, 0.85, 1.0);
 
         // Sun color (warmer during sunrise/sunset)
         const sunsetFactor = Math.pow(1 - Math.abs(dayFactor - 0.5) * 2, 2);
-        this.sun.color.setHSL(0.1, 0.5 * sunsetFactor, 1.0);
+        if (esNoche) this.sun.color.setRGB(0.62, 0.72, 1.0);
+        else this.sun.color.setHSL(0.1, 0.5 * sunsetFactor, 1.0);
+        this.actualizarCieloNocturno(sunX, sunY, esNoche, moonFactor);
 
         // Sky / Fog Colors
         const skyDay = new THREE.Color(0x87ceeb);
-        const skyNight = new THREE.Color(0x02020a);
+        const skyNight = new THREE.Color(0x0b1430);   // azul noche, no negro
         const currentSky = skyNight.clone().lerp(skyDay, dayFactor);
 
         // Apply sunset tint
@@ -3311,8 +3310,68 @@ class RealWorldSim {
             // recortarse contra el. Y de noche cierra mas, que es cuando la
             // distancia deberia dar miedo.
             this.scene.fog.color.copy(currentSky);
-            this.scene.fog.density = 0.0026 + (1 - dayFactor) * 0.0042;
+            this.scene.fog.density = 0.0026 + (1 - dayFactor) * 0.0028;
         }
+    }
+
+    // La luna (disco + halo) y las estrellas. Viajan con el jugador, como el domo.
+    crearCieloNocturno() {
+        const grupo = new THREE.Group();
+        const disco = new THREE.Mesh(new THREE.SphereGeometry(32, 24, 16),
+            new THREE.MeshBasicMaterial({ color: 0xf2f0e6, fog: false }));
+        // manchas (los "mares") para que se lea como luna y no como un foco
+        const mares = new THREE.MeshBasicMaterial({ color: 0xc9c6bb, fog: false });
+        [[8, 6, 29], [-10, -4, 29], [2, -12, 29.5]].forEach(([x, y, z], i) => {
+            const m = new THREE.Mesh(new THREE.SphereGeometry(7 + i * 2, 10, 8), mares);
+            m.position.set(x, y, z); m.scale.z = 0.25;
+            disco.add(m);
+        });
+        const lienzo = document.createElement('canvas');
+        lienzo.width = lienzo.height = 128;
+        const c = lienzo.getContext('2d');
+        const g = c.createRadialGradient(64, 64, 8, 64, 64, 64);
+        g.addColorStop(0, 'rgba(200,215,255,0.55)'); g.addColorStop(1, 'rgba(200,215,255,0)');
+        c.fillStyle = g; c.fillRect(0, 0, 128, 128);
+        const halo = new THREE.Sprite(new THREE.SpriteMaterial({
+            map: new THREE.CanvasTexture(lienzo), transparent: true, depthWrite: false,
+            blending: THREE.AdditiveBlending, fog: false,
+        }));
+        halo.scale.set(320, 320, 1);
+        const luna = new THREE.Group();
+        luna.add(halo, disco);
+
+        const n = 1400, pos = new Float32Array(n * 3);
+        const azar = azarConSemilla(7);
+        for (let i = 0; i < n; i++) {
+            const a = azar() * Math.PI * 2, h = 0.08 + azar() * 0.92;
+            const r = Math.sqrt(1 - h * h);
+            pos.set([Math.cos(a) * r * 1300, h * 1300, Math.sin(a) * r * 1300], i * 3);
+        }
+        const geoEstrellas = new THREE.BufferGeometry();
+        geoEstrellas.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+        const estrellas = new THREE.Points(geoEstrellas, new THREE.PointsMaterial({
+            color: 0xffffff, size: 1.6, sizeAttenuation: false, transparent: true,
+            opacity: 0, depthWrite: false, fog: false,
+        }));
+        grupo.add(luna, estrellas);
+        grupo.traverse(o => { o.frustumCulled = false; o.renderOrder = -1; });
+        this.scene.add(grupo);
+        this.cielo = { grupo, luna, estrellas };
+    }
+
+    actualizarCieloNocturno(x, y, esNoche, moonFactor) {
+        const cielo = this.cielo;
+        if (!cielo || !this.player) return;
+        cielo.grupo.position.set(this.player.position.x, 0, this.player.position.z);
+        // la luna, en la direccion opuesta al sol, a 1200 unidades (adentro del domo)
+        const lx = -Math.cos(this.dayCycleTime / this.totalCycleDuration * Math.PI * 2);
+        const ly = -Math.sin(this.dayCycleTime / this.totalCycleDuration * Math.PI * 2);
+        const largo = Math.hypot(lx, ly, 0.25) || 1;
+        cielo.luna.position.set(lx / largo * 1200, ly / largo * 1200, -0.25 / largo * 1200);
+        cielo.luna.lookAt(0, 0, 0);
+        cielo.luna.visible = ly > -0.1;
+        cielo.estrellas.material.opacity = Math.min(1, moonFactor * 2.2) * 0.9;
+        cielo.estrellas.visible = moonFactor > 0.01;
     }
 
     // ─────────────────────────────────────────────
@@ -3504,6 +3563,9 @@ class RealWorldSim {
             ctx.fill();
         }
 
+        // ── Otros tributos (en linea) ──────────────
+        if (this.red) this.red.dibujarEnMinimapa(ctx, toScreen);
+
         // ── Player dot ────────────────────────────
         // Always center
         ctx.save();
@@ -3549,6 +3611,52 @@ class RealWorldSim {
         ctx.restore();
     }
 
+    // Cada 2 s mira cuantos cuadros por segundo salen y ajusta la resolucion:
+    // baja rapido (una sola medicion mala) y sube despacio (tres buenas), porque
+    // cambiarla a cada rato se nota mas que una resolucion un poco menor.
+    medirCalidad() {
+        const c = this.calidad;
+        if (!c) return;
+        c.cuadros++;
+        const ahora = performance.now();
+        if (ahora - c.desde < 2000) return;
+        const fps = c.cuadros * 1000 / (ahora - c.desde);
+        c.fps = fps;
+        c.cuadros = 0; c.desde = ahora;
+        if (!c.auto || document.hidden) return;
+        // baja rapido (una medicion mala) y sube despacio (tres buenas): prender
+        // o apagar las sombras recompila los materiales y eso mismo da un tiron
+        if (fps < 45 && c.nivel > 0) { c.subidas = 0; this.aplicarCalidad(c.nivel - 1); }
+        else if (fps > 58 && c.nivel < c.niveles.length - 1) { if (++c.subidas >= 3) { c.subidas = 0; this.aplicarCalidad(c.nivel + 1); } }
+        else c.subidas = 0;
+    }
+
+    aplicarCalidad(nivel) {
+        const c = this.calidad;
+        const n = c.niveles[nivel];
+        c.nivel = nivel;
+        this.renderer.setPixelRatio(n.dpr);
+        this.renderer.setSize(window.innerWidth, window.innerHeight);
+        this.sun.castShadow = n.sombras;
+        if (n.sombras && this.sun.shadow.mapSize.x !== n.mapa) {
+            this.sun.shadow.mapSize.set(n.mapa, n.mapa);
+            if (this.sun.shadow.map) { this.sun.shadow.map.dispose(); this.sun.shadow.map = null; }
+        }
+        // (la distancia de vision NO se acorta: el domo del cielo esta a 1400 m
+        // y con la camara mas corta el cielo quedaba negro; lo lejano ya lo
+        // esconden la niebla y esconderLoLejano)
+    }
+
+    ciclarCalidad() {
+        const c = this.calidad;
+        // Auto -> Alta -> Media -> Baja -> Auto
+        if (c.auto) { c.auto = false; this.aplicarCalidad(2); }
+        else if (c.nivel > 0) this.aplicarCalidad(c.nivel - 1);
+        else { c.auto = true; this.aplicarCalidad(1); }
+        try { localStorage.setItem('thearena_calidad', c.auto ? 'auto' : String(c.nivel)); } catch (e) { }
+        this.showItemMsg(`🎚️ Calidad: ${c.auto ? 'Automática' : c.niveles[c.nivel].nombre}`);
+    }
+
     render() {
         if (this.renderer && this.scene && this.camera)
             this.renderer.render(this.scene, this.camera);
@@ -3557,6 +3665,9 @@ class RealWorldSim {
 
     loop() {
         this.update();
+        if (this.red) this.red.cuadro();
+        this.esconderLoLejano();
+        this.medirCalidad();
         this.render();
         requestAnimationFrame(() => this.loop());
     }
@@ -3635,6 +3746,8 @@ class RealWorldSim {
                 setTimeout(() => { if (this.heldWeaponMesh) this.heldWeaponMesh.rotation.x += 0.6; }, 150);
             }
 
+            if (this.red) this.red.golpe(item.type);
+            if (this.meshParts.personaje) Personaje.accion(this.meshParts.personaje, 'tajo');
             const range = item.type === 'Sword' ? 3.5 : 2.2;
             const dmg = item.type === 'Sword' ? 1.0 : 0.6; // 2 hits with sword = 2hp (deer)
 
@@ -3664,7 +3777,49 @@ class RealWorldSim {
             return;
         }
 
-        // ── Build projectile mesh ─────────────────
+        const projGroup = this.construirProyectil(item.type);
+        if (!projGroup) return;
+        // ── Position & orient ─────────────────────
+        const eyeY = this.player.position.y + (this.player.isCrouching ? this.player.crouchHeight * 0.85 : this.player.height * 0.85);
+        const start = this.player.position.clone();
+        start.y = eyeY;
+
+        const dir = new THREE.Vector3();
+        this.camera.getWorldDirection(dir);
+        // Offset spawn slightly forward so it doesn't clip the player
+        start.addScaledVector(dir, 1.0);
+
+        projGroup.position.copy(start);
+        // lookAt(pos - dir) makes +Z point backward so -Z (tip) faces forward
+        const lookTarget = start.clone().sub(dir);
+        projGroup.lookAt(lookTarget);
+
+        const baseSpeed = item.type === 'Bow' ? 52 : 38;
+        const velocity = dir.clone().multiplyScalar(baseSpeed * power);
+
+        projGroup.traverse(c => { if (c.isMesh) { c.castShadow = true; } });
+        this.scene.add(projGroup);
+
+        this.projectiles.push({
+            mesh: projGroup,
+            velocity,
+            life: 0,
+            maxLife: 8,
+            type: item.type
+        });
+        if (this.meshParts.personaje) Personaje.accion(this.meshParts.personaje, 'tiro');
+        // El vuelo que CUENTA lo calcula el servidor; este es el que se ve.
+        if (this.red) this.red.tiro(item.type, start, velocity);
+
+        // Weapon recoil kick
+        this.weaponRecoil = 0.20;
+        this.equipWeapon(this.activeSlot); // re-attach so recoil restores position
+    }
+
+    // La flecha o la lanza, sin posicion. La usan el tiro propio y los tiros de
+    // los otros tributos que llegan por la red.
+    construirProyectil(tipo) {
+        const item = { type: tipo };
         const projGroup = new THREE.Group();
         const woodMat = new THREE.MeshStandardMaterial({ color: 0x7a4a18, roughness: 0.9 });
         const ironMat = new THREE.MeshStandardMaterial({ color: 0xc0c8d0, metalness: 0.95, roughness: 0.1 });
@@ -3698,37 +3853,23 @@ class RealWorldSim {
             projGroup.add(shaft, tip, butt);
         }
 
-        // ── Position & orient ─────────────────────
-        const eyeY = this.player.position.y + (this.player.isCrouching ? this.player.crouchHeight * 0.85 : this.player.height * 0.85);
-        const start = this.player.position.clone();
-        start.y = eyeY;
+        else return null;
+        // Una flecha son cinco piezas; con los bots tirando cada dos segundos se
+        // juntaban cientos clavadas en el pasto. Fundida es una sola.
+        Personaje.fundir(projGroup);
+        projGroup.traverse(c => { if (c.isMesh) { c.castShadow = false; } });
+        return projGroup;
+    }
 
-        const dir = new THREE.Vector3();
-        this.camera.getWorldDirection(dir);
-        // Offset spawn slightly forward so it doesn't clip the player
-        start.addScaledVector(dir, 1.0);
-
-        projGroup.position.copy(start);
-        // lookAt(pos - dir) makes +Z point backward so -Z (tip) faces forward
-        const lookTarget = start.clone().sub(dir);
-        projGroup.lookAt(lookTarget);
-
-        const baseSpeed = item.type === 'Bow' ? 52 : 38;
-        const velocity = dir.clone().multiplyScalar(baseSpeed * power);
-
-        projGroup.traverse(c => { if (c.isMesh) { c.castShadow = true; } });
-        this.scene.add(projGroup);
-
-        this.projectiles.push({
-            mesh: projGroup,
-            velocity,
-            life: 0,
-            maxLife: 8
-        });
-
-        // Weapon recoil kick
-        this.weaponRecoil = 0.20;
-        this.equipWeapon(this.activeSlot); // re-attach so recoil restores position
+    // Un tiro de otro tributo: solo se ve. El daño lo reparte el servidor.
+    tiroAjeno(tipo, pos, vel) {
+        const m = this.construirProyectil(tipo);
+        if (!m) return;
+        m.position.set(pos[0], pos[1], pos[2]);
+        const v = new THREE.Vector3(vel[0], vel[1], vel[2]);
+        m.lookAt(m.position.clone().sub(v));
+        this.scene.add(m);
+        this.projectiles.push({ mesh: m, velocity: v, life: 0, maxLife: 8, type: tipo, ajeno: true });
     }
 
     // ─────────────────────────────────────────────
@@ -3737,8 +3878,17 @@ class RealWorldSim {
     updateProjectiles(dt) {
         const GRAVITY = -9;
         const GROUND_Y = 0.05;   // flat terrain surface
-        const STICK_LIFE = 60;     // seconds stuck before removal
-        const FADE_START = 55;     // start fading 5s before removal
+        // 15 s clavada y no 60: con doce tributos tirando, en un minuto habia
+        // cientos de flechas en el piso y cada una se dibuja (tambien la sombra).
+        const STICK_LIFE = 15;     // seconds stuck before removal
+        const FADE_START = 12;     // start fading 3s before removal
+        const MAX_CLAVADAS = 50;   // y nunca mas que estas: las mas viejas se van primero
+        let clavadas = 0;
+        for (let i = this.projectiles.length - 1; i >= 0; i--) {
+            const p = this.projectiles[i];
+            if (!p.stuck) continue;
+            if (++clavadas > MAX_CLAVADAS) { this.scene.remove(p.mesh); this.projectiles.splice(i, 1); }
+        }
 
         for (let i = this.projectiles.length - 1; i >= 0; i--) {
             const p = this.projectiles[i];
@@ -3790,7 +3940,7 @@ class RealWorldSim {
             let hit = false;
 
             // 1. Ground / pedestal
-            let groundHere = GROUND_Y;
+            let groundHere = GROUND_Y + alturaTerreno(p.mesh.position.x, p.mesh.position.z);
             for (const ped of this.pedestals) {
                 const dx = p.mesh.position.x - ped.x;
                 const dz = p.mesh.position.z - ped.z;
@@ -3811,7 +3961,7 @@ class RealWorldSim {
                     const dx = p.mesh.position.x - obj.x;
                     const dz = p.mesh.position.z - obj.z;
                     const trunkR = Math.min(obj.r * 0.45, 0.55); // trunk is narrower than crown
-                    if (dx * dx + dz * dz < trunkR * trunkR && p.mesh.position.y < 7) {
+                    if (dx * dx + dz * dz < trunkR * trunkR && p.mesh.position.y < (obj.base || 0) + 7) {
                         stickIt(0.12);   // embed tip into bark
                         hit = true;
                         break;
@@ -3820,7 +3970,7 @@ class RealWorldSim {
             }
 
             // 3. Animals
-            if (!hit) {
+            if (!hit && !p.ajeno) {
                 for (let j = this.animals.length - 1; j >= 0; j--) {
                     const a = this.animals[j];
                     const dx = p.mesh.position.x - a.mesh.position.x;

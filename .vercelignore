@@ -1,0 +1,14 @@
+*.py
+*.log
+*.sql
+url_*.txt
+__pycache__
+*.sh
+*.backup.*
+game_architecture.md
+supabase.json
+.env*
+.agents
+.git
+.gitignore
+_prueba.html

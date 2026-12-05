@@ -28,7 +28,7 @@ Before executing any git commands, perform the following:
 Once the user confirms "yes" to the backup:
 
 ```bash
-# Workspace: /Users/lautaroanriquez/coding/2026/thearena
+# Workspace: /Users/lautaroanriquez/coding/2026/juegos/thearena
 
 # 1. Stage all changes (tracked and untracked)
 git add -A

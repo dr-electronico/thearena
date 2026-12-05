@@ -17,7 +17,7 @@ description: >
 ## 1. Architecture Document Rule (`game_architecture.md`)
 
 ### File location
-`/Users/lautaroanriquez/coding/2026/thearena/game_architecture.md`
+`/Users/lautaroanriquez/coding/2026/juegos/thearena/game_architecture.md`
 
 ### When to update
 Update the architecture doc ONLY when ALL of the following are true:
