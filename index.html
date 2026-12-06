@@ -1319,6 +1319,7 @@
             <h1>THE <span>ARENA</span></h1>
             <div class="tagline">May the odds be ever in your favor</div>
             <p class="lau-creditos" data-lau-juego="the-arena">Creado por <b>Lautaro Anriquez</b><span class="lau-veces"></span></p>
+            <p class="creditos-sonidos" style="margin:2px 0 0;font-size:11px;opacity:.55">Sonidos: Google Sound Library (CC BY 4.0)</p>
             <div class="sep"></div>
 
             <button class="btn-main-menu" id="global-customize-btn" onclick="openCustomizer()">
@@ -1571,7 +1572,11 @@
          dominios, y un juego que no arranca porque no bajo una biblioteca no esta
          publicado de verdad. -->
     <script src="./lib/three.global.js"></script>
+    <script src="https://la-ultima-chance.vercel.app/personas/personas.js"></script>
     <script src="./personaje.js"></script>
+    <!-- Texturas y cielo de fotos reales (compartido). Si no carga, el mundo usa sus materiales de antes. -->
+    <script src="https://la-ultima-chance.vercel.app/realismo/realismo.js"></script>
+    <script src="https://la-ultima-chance.vercel.app/sonidos/sonidos.js"></script>
     <script src="./realWorldSim.js"></script>
     <!-- La red sin servidor: el que abre la sala corre el arbitro (servidor.js)
          en su navegador y los demas se le conectan por WebRTC. -->

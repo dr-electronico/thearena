@@ -318,12 +318,56 @@ const Personaje = (() => {
 
         fundirPorArticulacion(raiz);
         raiz.scale.setScalar(1.7);
+        const real = cuerpoReal(raiz, a, mujer);
         return {
             raiz, cadera, torso, cuello, cabeza, pelo: pelado, capa, piernaL, piernaR, brazoL, brazoR,
-            genero, apariencia: a,
+            genero, apariencia: a, real,
             anim: { fase: 0, mover: 0, correr: 0, agache: 0, aire: 0, nado: 0, respira: Math.random() * 6,
                     accion: null, tAccion: 0, golpe: 0, muerte: 0, capa: 0 },
         };
+    }
+
+    // --- el cuerpo de verdad (personas.js) ---------------------------------------------
+    // El muñeco de capsulas sigue armado pero invisible: sus articulaciones son
+    // las que mueven el arma en la mano (tajos, arco, lanza) y las que usa el
+    // resto del juego. Lo que se ve es una persona real con animaciones de
+    // verdad (quieto, camina, corre). Si los modelos no cargan, vuelve el muñeco.
+    const sinCargar = new Set();
+    let cargaPedida = false;
+    function cuerpoReal(raiz, a, mujer) {
+        if (!window.Personas) return null;
+        if (!cargaPedida) {
+            cargaPedida = true;
+            Personas.iniciar(THREE).then(() => sinCargar.clear()).catch(() => {
+                for (const v of sinCargar) {
+                    v.raiz.traverse(o => { if (o.isMesh && o !== v.real) o.visible = true; });
+                    v.real.visible = false;
+                }
+                sinCargar.clear();
+            });
+        }
+        const viejas = [];
+        raiz.traverse(o => { if (o.isMesh) { o.visible = false; viejas.push(o); } });
+        // la ropa elegida tiñe el modelo (aclarada: el tinte multiplica la textura)
+        const ropa = new THREE.Color(a.clothes).lerp(new THREE.Color(0xffffff), 0.55);
+        const pielCol = new THREE.Color(a.skin);
+        const luz = 0.3 * pielCol.r + 0.59 * pielCol.g + 0.11 * pielCol.b;
+        let semilla = 0;
+        for (const c of JSON.stringify(a)) semilla = (semilla * 31 + c.charCodeAt(0)) % 100000;
+        const real = Personas.crear({
+            tipo: mujer ? 'mujer' : 'hombre', altura: mujer ? 0.97 : 1.0,   // el grupo ya va escalado a 1.7
+            ropa: ropa.getHex(), piel: Math.max(0, Math.min(1, (luz - 0.25) / 0.55)), semilla,
+            listo: g => {
+                g.traverse(o => {
+                    if (!o.isMesh) return;
+                    o.frustumCulled = true;          // con veinte tributos, no dibujar los que no se ven
+                    o.castShadow = raiz.userData.conSombra !== false;
+                });
+            },
+        });
+        raiz.add(real);
+        if (!Personas.listo) sinCargar.add({ raiz, real });
+        return real;
     }
 
     // --- menos llamadas de dibujo ----------------------------------------------------
@@ -400,6 +444,7 @@ const Personaje = (() => {
     function sombra(p, prender) {
         if (p.conSombra === prender) return;
         p.conSombra = prender;
+        p.raiz.userData.conSombra = prender;
         p.raiz.traverse(o => { if (o.isMesh) o.castShadow = prender; });
     }
 
@@ -566,6 +611,57 @@ const Personaje = (() => {
         if (s.muerte > 0.01) {
             bL.hombro.rotation.z = zL + 0.9 * s.muerte; bR.hombro.rotation.z = zR - 0.9 * s.muerte;
         }
+        animarReal(p, e, s, dt);
+    }
+
+    // El cuerpo de verdad solo trae quieto / camina / corre. Lo demas se arma
+    // con el grupo entero: agacharse y arrodillarse lo bajan y lo inclinan, los
+    // golpes giran un poco el pecho, y morir o nadar ya acuestan la raiz.
+    function animarReal(p, e, s, dt) {
+        const per = p.real && p.real.persona;
+        if (!per) return;
+        const quieto = e.muerto || e.bebe || e.come || e.fogata;
+        let estado = 'quieto', vel = 1;
+        if (!quieto && (e.mueve || e.trepa)) {
+            if (e.nadando || e.trepa) { estado = 'camina'; vel = 0.7; }
+            else if (e.corre && !e.agachado) estado = 'corre';
+            else { estado = 'camina'; vel = e.agachado ? 0.65 : 1; }
+        }
+        per.animar(estado, vel);
+        if (per.mixer) per.mixer.update(dt);
+        const r = p.real;
+        // arrodillado (tomar agua, comer, fogata) o agachado
+        const rodilla = (e.bebe || e.come || e.fogata) ? 1 : 0;
+        s.rodilla = (s.rodilla || 0) + (rodilla - (s.rodilla || 0)) * Math.min(1, dt * 8);
+        const bajo = Math.max(s.agache * 0.7, s.rodilla) * (1 - s.nado);
+        r.scale.y = 1 - 0.3 * bajo;
+        r.rotation.x = 0.35 * bajo + (e.bebe ? 0.3 * s.rodilla : 0);
+        // el giro del pecho de un tajo o un tiro, en chico
+        r.rotation.y = s.accion || e.cargando ? p.torso.rotation.y * 0.6 : 0;
+        manoAlCuerpo(p, per, s, e, dt);
+    }
+
+    // El arma cuelga de la mano del muñeco invisible. Caminando o quieto, el
+    // brazo invisible se corre entero hasta que su mano cae en la mano real
+    // (el arma conserva su giro). En un tajo, un tiro o tensando el arco se
+    // suelta poco a poco, para que el movimiento del golpe se siga viendo.
+    const vA = new THREE.Vector3(), vB = new THREE.Vector3();
+    function manoAlCuerpo(p, per, s, e, dt) {
+        const hombro = p.brazoR.hombro, mano = p.brazoR.mano;
+        if (!hombro.userData.base) hombro.userData.base = hombro.position.clone();
+        const conArma = mano.children.some(c => c.visible);
+        if (!conArma || !per.cuerpo) { hombro.position.copy(hombro.userData.base); return; }
+        if (!per.manoReal) per.manoReal = per.cuerpo.getObjectByName('mixamorigRightHand');
+        if (!per.manoReal) return;
+        const meta = (s.accion || e.cargando || s.muerte > 0.05 || s.nado > 0.1) ? 0 : 1;
+        s.pegaMano = (s.pegaMano || 0) + (meta - (s.pegaMano || 0)) * Math.min(1, dt * 10);
+        hombro.position.copy(hombro.userData.base);
+        if (s.pegaMano < 0.01) return;
+        p.raiz.updateMatrixWorld(true);
+        const padre = hombro.parent;
+        padre.worldToLocal(per.manoReal.getWorldPosition(vA));
+        padre.worldToLocal(mano.getWorldPosition(vB));
+        hombro.position.addScaledVector(vA.sub(vB), s.pegaMano);
     }
 
     return {

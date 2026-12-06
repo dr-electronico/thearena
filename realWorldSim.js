@@ -7,6 +7,20 @@
 // sus propios arboles y uno se escondia detras de un pino que el otro no tenia.
 // mundo_arena.py tiene el MISMO generador, para que los bots choquen con los
 // mismos arboles (test_arena.py compara los dos).
+// Las grabaciones que usa la arena (Google Sound Library, CC BY 4.0): donde
+// empieza cada toma dentro del archivo y cuanto dura. Se sortea una por vez.
+const RWS_TOMAS = {
+    'foley/walk_dirt':                     { en: [0.52, 1.07, 1.67, 2.22, 2.87, 3.57, 4.07, 4.62, 5.17], dura: 0.35 },
+    'weapons/howitzer_cannon_fire':        { en: [0.2, 3.95, 6.45], dura: 2.3 },
+    'impacts/body_punch_series':           { en: [0.13, 1.68, 3.63, 5.18, 7.53, 9.43], dura: 0.45 },
+    'human_voices/death_impact_yell_single': { en: [0.18, 1.85, 3.45, 5.05, 6.65], dura: 0.8 },
+    'foley/rake_swing_whoosh_close':       { en: [0.1], dura: 0.8 },
+    'foley/swoosh':                        { en: [0.08], dura: 0.9 },
+    'horror/meat_stick_hit':               { en: [0.88, 3.08, 5.73, 9.23, 11.93, 14.68], dura: 0.6 },
+    'foley/knife_chop_on_wood':            { en: [3.23, 8.28, 13.58, 19.13], dura: 0.5 },
+    'foley/tamping_soil':                  { en: [0.18, 0.73, 1.23, 1.73, 2.63, 3.13, 3.63, 4.08], dura: 0.3 },
+};
+
 function azarConSemilla(semilla) {
     let a = semilla >>> 0;
     return function () {
@@ -370,10 +384,77 @@ class RealWorldSim {
         fireFilter.connect(this.audioSources.gainFire);
         this.audioSources.gainFire.connect(this.audioMaster);
         this.audioSources.fire.start();
+
+        // ── Sonidos grabados (Google Sound Library, CC BY 4.0, via sonidos.js) ──
+        // Si todavia no llegaron, o el navegador no lee .ogg, suena lo sintetizado.
+        this.snd = (window.Sonidos && Sonidos.soportado) ? Sonidos : null;
+        this.sndCopias = {};
+        this.sndLazos = {};
+        if (this.snd) {
+            this.snd.iniciar(this.audioCtx, this.audioMaster);
+            this.snd.cargar(Object.keys(RWS_TOMAS));
+            // El rio y el bosque: un bucle armado a mano sobre el tramo parejo
+            // (las grabaciones empiezan y terminan en silencio).
+            const lazo = (nombre, a, b) => this.snd.cargar([nombre]).then(([buf]) => {
+                if (!buf) return null;
+                const s = this.audioCtx.createBufferSource(), g = this.audioCtx.createGain();
+                s.buffer = buf; s.loop = true; s.loopStart = a; s.loopEnd = Math.min(b, buf.duration - 0.1);
+                g.gain.value = 0;
+                s.connect(g); g.connect(this.audioMaster);
+                s.start(0, a + Math.random() * (s.loopEnd - a));
+                return { s, g };
+            });
+            lazo('water/small_stream_flowing', 1.0, 77.0).then(l => { if (l) this.sndLazos.rio = l; });
+            lazo('ambiences/summer_forest', 1.0, 40.0).then(l => { if (l) this.sndLazos.bosque = l; });
+        }
     }
 
-    playSound(type, volume = 0.5) {
+    // Toca una toma (sorteada) de una grabacion. false si no esta todavia.
+    tocarReal(n, vol = 1, vel = 1) {
+        if (!this.snd) return false;
+        if (!this.snd.listo(n)) { this.snd.cargar(n); return false; }
+        if ((this.sndCopias[n] || 0) >= 5) return true;   // ya suenan bastantes
+        const t = RWS_TOMAS[n] || { en: [0], dura: 0 };
+        const desde = t.en[(Math.random() * t.en.length) | 0];
+        vel *= 0.93 + Math.random() * 0.14;
+        const ok = this.snd.tocar(n, { vol: vol * (0.88 + Math.random() * 0.24), vel, desde, dura: t.dura });
+        if (ok) {
+            this.sndCopias[n] = (this.sndCopias[n] || 0) + 1;
+            setTimeout(() => { this.sndCopias[n]--; }, (t.dura || 1.5) * 1000 / vel + 60);
+        }
+        return ok;
+    }
+
+    sonarReal(type, volume) {
+        switch (type) {
+            case 'step': return this.tocarReal('foley/walk_dirt', volume * 1.6, volume > 0.3 ? 1.1 : 1);
+            case 'fire': return this.tocarReal('weapons/howitzer_cannon_fire', volume * 0.8);   // el canonazo
+            case 'damage': {
+                const ok = this.tocarReal('impacts/body_punch_series', volume * 0.9, 0.8);
+                if (ok && Math.random() < 0.6) this.tocarReal('human_voices/death_impact_yell_single', volume * 0.3, 1.1);
+                return ok;
+            }
+            case 'swing': return this.tocarReal('foley/rake_swing_whoosh_close', volume * 0.8, 1.15);
+            case 'throw': return this.tocarReal('foley/rake_swing_whoosh_close', volume * 0.8, 0.8);
+            case 'bow': return this.tocarReal('foley/swoosh', volume * 0.5, 1.3);   // la flecha que sale (la cuerda es sintetizada)
+            case 'hitFlesh': return this.tocarReal('horror/meat_stick_hit', volume);
+            case 'hitWood': return this.tocarReal('foley/knife_chop_on_wood', volume * 1.2, 1.1);
+            case 'hitGround': return this.tocarReal('foley/tamping_soil', volume * 1.1, 1.1);
+        }
+        return false;
+    }
+
+    playSound(type, volume = 0.5, pos = null) {
         if (!this.audioInited) return;
+        if (pos && this.player) {
+            // Lo que pasa lejos se oye menos (flechas clavandose, tiros de otros)
+            const d = this.player.position.distanceTo(pos);
+            volume *= Math.max(0, 1 - d / 45);
+            if (volume < 0.02) return;
+        }
+        // La cuerda del arco no esta grabada en la biblioteca: siempre sintetizada, mas el silbido real
+        if (type === 'bow') this.cuerdaArco(volume);
+        if (this.sonarReal(type, volume)) return;
         const ctx = this.audioCtx;
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
@@ -428,7 +509,36 @@ class RealWorldSim {
             filter.connect(g);
             g.connect(this.audioMaster);
             noise.start();
+        } else if (type === 'swing' || type === 'throw' || type === 'hitFlesh' || type === 'hitWood' || type === 'hitGround') {
+            // Respaldo sintetizado de los golpes nuevos (mientras no llega la grabacion)
+            const largo = type === 'swing' || type === 'throw' ? 0.18 : 0.08;
+            const bufSize = Math.floor(ctx.sampleRate * largo);
+            const buf = ctx.createBuffer(1, bufSize, ctx.sampleRate);
+            const data = buf.getChannelData(0);
+            for (let i = 0; i < bufSize; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / bufSize);
+            const noise = ctx.createBufferSource();
+            noise.buffer = buf;
+            const filter = ctx.createBiquadFilter();
+            filter.type = type === 'swing' || type === 'throw' ? 'bandpass' : 'lowpass';
+            filter.frequency.value = type === 'hitWood' ? 900 : type === 'hitGround' ? 400 : type === 'hitFlesh' ? 600 : 1500;
+            const g = ctx.createGain();
+            g.gain.value = volume * 0.5;
+            noise.connect(filter); filter.connect(g); g.connect(this.audioMaster);
+            noise.start();
         }
+    }
+
+    // La cuerda del arco: un golpe grave y corto con un zumbido que se apaga
+    cuerdaArco(volume) {
+        const ctx = this.audioCtx, t = ctx.currentTime;
+        const o = ctx.createOscillator(), g = ctx.createGain();
+        o.type = 'triangle';
+        o.frequency.setValueAtTime(170 + Math.random() * 40, t);
+        o.frequency.exponentialRampToValueAtTime(110, t + 0.18);
+        g.gain.setValueAtTime(volume * 0.35, t);
+        g.gain.exponentialRampToValueAtTime(0.001, t + 0.2);
+        o.connect(g); g.connect(this.audioMaster);
+        o.start(t); o.stop(t + 0.22);
     }
 
     updateAudio(dt) {
@@ -438,7 +548,14 @@ class RealWorldSim {
         const riverZ = Math.sin(this.player.position.x / 150) * 120 + 350;
         const distToRiver = Math.abs(this.player.position.z - riverZ);
         const riverVol = Math.max(0, 1 - (distToRiver / 100)); // Audible up to 100 units
-        this.audioSources.gainRiver.gain.setTargetAtTime(riverVol * 0.2, this.audioCtx.currentTime, 0.1);
+        const lz = this.sndLazos || {};
+        if (lz.rio) {
+            // El rio grabado reemplaza al ruido
+            lz.rio.g.gain.setTargetAtTime(riverVol * riverVol * 0.6, this.audioCtx.currentTime, 0.3);
+            this.audioSources.gainRiver.gain.setTargetAtTime(0, this.audioCtx.currentTime, 0.3);
+        } else this.audioSources.gainRiver.gain.setTargetAtTime(riverVol * 0.2, this.audioCtx.currentTime, 0.1);
+        // El bosque (pajaros) de fondo; de noche casi no se oye
+        if (lz.bosque) lz.bosque.g.gain.setTargetAtTime(this.esNocheSonido ? 0.04 : 0.18, this.audioCtx.currentTime, 2.0);
 
         // ── Fire Volume (Closest campfire) ──
         let closestFireDist = Infinity;
@@ -470,6 +587,14 @@ class RealWorldSim {
             horizonte: new THREE.Color(0xbcd8ee),
         };
         const skyGeo = new THREE.SphereGeometry(1400, 24, 14);
+        // De dia el domo muestra una FOTO real del cielo (realismo.js, Poly Haven)
+        // en vez del degradado; de noche se apaga la foto y vuelve el degradado
+        // con la luna y las estrellas. foto = 0 mientras no cargo (o sin red):
+        // queda el degradado de siempre.
+        this.cieloFoto = {
+            mapa: { value: null }, fuerza: { value: 0 },
+            tinte: { value: new THREE.Color(1, 1, 1) },
+        };
         const skyMat = new THREE.ShaderMaterial({
             side: THREE.BackSide,
             depthWrite: false,
@@ -477,23 +602,46 @@ class RealWorldSim {
             uniforms: {
                 cenit: { value: this.skyColors.cenit },
                 horizonte: { value: this.skyColors.horizonte },
+                fotoCielo: this.cieloFoto.mapa,
+                fuerzaFoto: this.cieloFoto.fuerza,
+                tinteFoto: this.cieloFoto.tinte,
             },
             vertexShader: `
-                varying float alturaMundo;
+                varying vec3 direccion;
                 void main() {
                     vec4 p = modelMatrix * vec4(position, 1.0);
-                    alturaMundo = normalize(p.xyz).y;
+                    direccion = normalize(position);
                     gl_Position = projectionMatrix * viewMatrix * p;
                 }`,
             fragmentShader: `
                 uniform vec3 cenit;
                 uniform vec3 horizonte;
-                varying float alturaMundo;
+                uniform sampler2D fotoCielo;
+                uniform float fuerzaFoto;
+                uniform vec3 tinteFoto;
+                varying vec3 direccion;
                 void main() {
+                    vec3 d = normalize(direccion);
                     // pow() concentra el degradado cerca del horizonte, que es
                     // como se ve un cielo de verdad: arriba cambia poco.
-                    float t = pow(clamp(alturaMundo, 0.0, 1.0), 0.42);
-                    gl_FragColor = vec4(mix(horizonte, cenit, t), 1.0);
+                    float t = pow(clamp(d.y, 0.0, 1.0), 0.42);
+                    vec3 col = mix(horizonte, cenit, t);
+                    if (fuerzaFoto > 0.001) {
+                        // Debajo del horizonte la foto tiene suelo: se repite la
+                        // fila del horizonte. Y cerca del horizonte se funde con el
+                        // color de la niebla, asi el terreno lejano no se recorta.
+                        vec3 dd = normalize(vec3(d.x, max(d.y, 0.02), d.z));
+                        vec2 uv = vec2(atan(dd.z, dd.x) * 0.15915494 + 0.5, asin(dd.y) * 0.31830989 + 0.5);
+                        vec3 foto = texture2D(fotoCielo, uv).rgb * tinteFoto;
+                        foto = mix(horizonte, foto, smoothstep(0.0, 0.16, d.y));
+                        col = mix(col, foto, fuerzaFoto);
+                    }
+                    // El color es lineal, como el de la niebla: pasa por el mismo
+                    // tono filmico y la misma conversion de pantalla que el resto,
+                    // asi el horizonte y la niebla del terreno son el mismo color.
+                    gl_FragColor = vec4(col, 1.0);
+                    #include <tonemapping_fragment>
+                    #include <colorspace_fragment>
                 }`,
         });
         this.skyDome = new THREE.Mesh(skyGeo, skyMat);
@@ -527,6 +675,9 @@ class RealWorldSim {
             const elegida = localStorage.getItem('thearena_calidad');
             if (elegida !== null && elegida !== 'auto') { this.calidad.auto = false; this.calidad.nivel = Math.max(0, Math.min(2, +elegida)); }
         } catch (e) { }
+        // En celulares y compus flojas (Realismo.liviano) "auto" arranca en Baja:
+        // sin sombras y con menos pixeles. Si la maquina llega, medirCalidad la sube.
+        if (this.calidad.auto && window.Realismo && window.Realismo.liviano) this.calidad.nivel = 0;
         this.renderer.setPixelRatio(this.calidad.niveles[this.calidad.nivel].dpr);
         this.renderer.shadowMap.enabled = true;
         // Sombras suaves en vez de las mas duras que hay. BasicShadowMap dibuja
@@ -545,6 +696,22 @@ class RealWorldSim {
 
         const container = document.getElementById('gameContainer') || document.body;
         container.appendChild(this.renderer.domElement);
+
+        // Cielo de foto real (realismo.js). Se pide como fondo solo para quedarse
+        // con la textura: el fondo lo sigue dibujando el domo, que es el que sabe
+        // de dia y de noche. Los reflejos los sigue sacando la camara cubica de
+        // abajo, que fotografia el domo -- asi el metal refleja la foto de dia y
+        // el cielo oscuro de noche. Sin red, todo queda como antes.
+        if (window.Realismo) {
+            window.Realismo.iniciar(THREE, this.renderer, this.scene, { cielo: 'dia', fondo: true }).then(() => {
+                const tex = this.scene.background;
+                this.scene.background = null;
+                if (tex && tex.isTexture) {
+                    this.cieloFoto.mapa.value = tex;
+                    this.envAcum = 99;   // que el reflejo tome la foto enseguida
+                }
+            });
+        }
 
         // Un entorno para que los metales tengan QUE reflejar.
         //
@@ -1120,9 +1287,10 @@ class RealWorldSim {
         const pz = this.player.position.z - Math.cos(this.player.rotationY) * dropDist;
 
         // ── 4. Build a crate mesh (same style as Cornucopia crates) ──
-        const crateMat = new THREE.MeshStandardMaterial({ color: 0x7a5c2e, roughness: 0.9 });
-        const crateEdge = new THREE.MeshStandardMaterial({ color: 0x4a3010, roughness: 0.95 });
-        const crateIron = new THREE.MeshStandardMaterial({ color: 0x888888, metalness: 0.6, roughness: 0.4 });
+        const mr = this.materialesReales();   // tablas, listones y herrajes de foto
+        const crateMat = mr ? mr.madera : new THREE.MeshStandardMaterial({ color: 0x7a5c2e, roughness: 0.9 });
+        const crateEdge = mr ? mr.maderaOscura : new THREE.MeshStandardMaterial({ color: 0x4a3010, roughness: 0.95 });
+        const crateIron = mr ? mr.herraje : new THREE.MeshStandardMaterial({ color: 0x888888, metalness: 0.6, roughness: 0.4 });
 
         const wg = new THREE.Group();
 
@@ -1156,6 +1324,7 @@ class RealWorldSim {
         // Place the crate at ground level, slightly rotated to feel natural
         wg.position.set(px, alturaTerreno(px, pz), pz);
         wg.rotation.y = this.player.rotationY + (Math.random() - 0.5) * 0.6;
+        if (mr) this.fundirConTexturas(wg);
         wg.traverse(c => { if (c.isMesh) { c.castShadow = true; c.receiveShadow = true; } });
         this.scene.add(wg);
 
@@ -1639,7 +1808,8 @@ class RealWorldSim {
     createWeaponMesh(type) {
         const ironMat = new THREE.MeshStandardMaterial({ color: 0xaaaaaa, metalness: 0.9, roughness: 0.2 });
         const bladeMat = new THREE.MeshStandardMaterial({ color: 0xd0d8e0, metalness: 0.95, roughness: 0.1 });
-        const woodMat = new THREE.MeshStandardMaterial({ color: 0x5c3a1e, roughness: 0.9 });
+        const mr = this.materialesReales();
+        const woodMat = mr ? mr.ramita : new THREE.MeshStandardMaterial({ color: 0x5c3a1e, roughness: 0.9 });
         const g = new THREE.Group();
 
         if (type === 'Sword') {
@@ -1675,7 +1845,7 @@ class RealWorldSim {
                 new THREE.Vector3(0, -0.25, 0.18),
                 new THREE.Vector3(0, -0.42, 0.02)
             );
-            const bowMat = new THREE.MeshStandardMaterial({ color: 0x7a4a1a, roughness: 0.85 });
+            const bowMat = mr ? mr.ramita : new THREE.MeshStandardMaterial({ color: 0x7a4a1a, roughness: 0.85 });
             g.add(new THREE.Mesh(new THREE.TubeGeometry(topCurve, 20, 0.022, 7), bowMat));
             g.add(new THREE.Mesh(new THREE.TubeGeometry(botCurve, 20, 0.022, 7), bowMat));
 
@@ -2061,8 +2231,167 @@ class RealWorldSim {
     // ─────────────────────────────────────────────
     // WORLD
     // ─────────────────────────────────────────────
+    // Materiales de fotos reales (realismo.js: color + relieve + rugosidad de
+    // Poly Haven). Se crean UNA vez y se comparten: cada material clona sus
+    // texturas. Sin realismo.js (sin red) devuelve null y quedan los de antes.
+    materialesReales() {
+        if (this._reales !== undefined) return this._reales;
+        const R = window.Realismo;
+        if (!R || !R.material) return (this._reales = null);
+        const M = (n, op) => R.material(n, op);
+        // La madera de la foto son tablas acostadas; en un tronco la veta tiene
+        // que ir parada, asi que se giran las tres texturas.
+        const corteza = M('madera', { repetir: [2, 1], color: 0x6a5242, relieve: 1.6 });
+        [corteza.map, corteza.normalMap, corteza.roughnessMap].filter(Boolean).forEach(t => { t.center.set(0.5, 0.5); t.rotation = Math.PI / 2; });
+        const agua = new THREE.MeshPhysicalMaterial({
+            color: 0x0f2c2a, roughness: 0.06, metalness: 0, transparent: true, opacity: 0.9,
+            side: THREE.DoubleSide, clearcoat: 0.6, clearcoatRoughness: 0.08,
+        });
+        // La arena mojada tiene el relieve de unas ondas: sirve de oleaje fino.
+        agua.normalMap = M('arena', { repetir: [90, 8] }).normalMap;
+        agua.normalScale.set(0.35, 0.35);
+        // La foto "metal" es parda: de ella solo sirven el relieve y los rayones.
+        // El color lo pone el material (oro, bronce, acero).
+        const metal = (color, rugosidad, repetir) => {
+            const m = M('metal', { repetir, color, metal: 1, rugosidad });
+            if (m.map) { m.map.dispose(); m.map = null; }
+            m.normalScale.set(0.45, 0.45);   // rayones finos, no chapa abollada
+            return m;
+        };
+        // La foto "hormigon" es muy oscura: se aclara con un color mayor que 1.
+        const losa = M('hormigon', { repetir: [6, 3.5] });
+        losa.color.setRGB(1.9, 1.9, 1.85);
+        // La foto "hojas" es hojarasca de otoño (marron): en copas y arbustos se
+        // usa solo su relieve, y el verde lo pone el color.
+        const follaje = (color, repetir) => {
+            const m = M('hojas', { repetir, color });
+            if (m.map) { m.map.dispose(); m.map = null; }
+            return m;
+        };
+        // Suelos mate: sin el mapa de rugosidad de la foto (ver materialSuelo).
+        const mate = m => { if (m.roughnessMap) { m.roughnessMap.dispose(); m.roughnessMap = null; } return m; };
+        this._reales = {
+            // cornucopia: oro y bronce de verdad, con rayones de la foto de metal
+            oro: metal(0xc8912e, 0.32, [3, 1]),
+            bronce: metal(0x8a5a2a, 0.45, [3, 1]),
+            oroPulido: metal(0xe8b850, 0.18, [2, 1]),
+            losa,
+            pedestal: metal(0xb8bcc0, 0.5, [3, 1]),
+            // cajones
+            madera: M('madera', { repetir: [1, 1] }),
+            maderaOscura: M('madera', { repetir: [1, 0.4], color: 0x7a5a44 }),
+            herraje: M('oxido', { repetir: [0.3, 0.3], color: 0x9a9690, metal: 0.7 }),
+            // bosque
+            corteza,
+            copa: follaje(0x1f4a1c, [4, 2]),
+            copaPino: follaje(0x2b5626, [3, 3]),
+            arbustos: [0x2a4a16, 0x1a3a10, 0x3a5220].map(c => follaje(c, [2, 2])),
+            ramita: M('madera', { repetir: [0.3, 1], color: 0x6a5242 }),
+            roca: M('roca', { repetir: [1.5, 1], color: 0xb0b0a8 }),
+            // borde de la arena: un acantilado de roca de 80 m
+            pared: M('roca', { repetir: [650, 13], color: 0x9a9a92 }),
+            tapa: M('roca', { repetir: [210, 210], color: 0x9a9a92, lados: THREE.DoubleSide }),
+            // rio
+            agua,
+            lecho: mate(M('arena', { repetir: [16, 17], color: 0x6e6852, lados: THREE.DoubleSide })),
+            barranca: mate(M('tierra', { repetir: [16, 4], color: 0x6a5a48, lados: THREE.DoubleSide })),
+            // texturas extra que se mezclan en el suelo
+            sueloTierra: R.liviano ? null : M('tierra', { metros: 1 }).map,
+            sueloHojas: R.liviano ? null : M('hojas', { metros: 1 }).map,
+        };
+        return this._reales;
+    }
+
+    // Junta las piezas de un objeto en UNA malla con un grupo por material
+    // (como Personaje.fundir, pero conservando las UV para que las texturas de
+    // foto se vean). Un cajon de doce piezas pasa a ser 1 objeto y 3 dibujados.
+    fundirConTexturas(grupo) {
+        const porMat = new Map();
+        grupo.updateMatrixWorld(true);
+        const inv = new THREE.Matrix4().copy(grupo.matrixWorld).invert();
+        grupo.traverse(o => { if (o.isMesh) { if (!porMat.has(o.material)) porMat.set(o.material, []); porMat.get(o.material).push(o); } });
+        const pos = [], nor = [], uv = [], idx = [], mats = [];
+        const geo = new THREE.BufferGeometry();
+        const m4 = new THREE.Matrix4(), m3 = new THREE.Matrix3(), v = new THREE.Vector3();
+        let base = 0, inicio = 0;
+        for (const [mat, mallas] of porMat) {
+            for (const malla of mallas) {
+                const g = malla.geometry;
+                m4.multiplyMatrices(inv, malla.matrixWorld); m3.getNormalMatrix(m4);
+                const P = g.attributes.position, N = g.attributes.normal, U = g.attributes.uv;
+                for (let i = 0; i < P.count; i++) {
+                    v.fromBufferAttribute(P, i).applyMatrix4(m4); pos.push(v.x, v.y, v.z);
+                    v.fromBufferAttribute(N, i).applyMatrix3(m3).normalize(); nor.push(v.x, v.y, v.z);
+                    uv.push(U ? U.getX(i) : 0, U ? U.getY(i) : 0);
+                }
+                if (g.index) for (let k = 0; k < g.index.count; k++) idx.push(g.index.getX(k) + base);
+                else for (let k = 0; k < P.count; k++) idx.push(k + base);
+                base += P.count;
+            }
+            geo.addGroup(inicio, idx.length - inicio, mats.length);
+            inicio = idx.length; mats.push(mat);
+        }
+        geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+        geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+        geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+        geo.setIndex(idx);
+        geo.computeBoundingSphere();
+        while (grupo.children.length) grupo.remove(grupo.children[0]);
+        const malla = new THREE.Mesh(geo, mats);
+        malla.castShadow = true; malla.receiveShadow = true;
+        grupo.add(malla);
+        return grupo;
+    }
+
+    // Suelo de bosque con fotos reales: pasto de base, manchas de hojarasca y
+    // tierra pelada en las laderas empinadas, en las barrancas del rio y en el
+    // claro pisoteado de la cornucopia. La mezcla va por vertice (cada 5 m) y el
+    // sombreador la usa para elegir textura: es una sola malla y un solo dibujo.
+    materialSuelo(geo, lado, reales) {
+        const mat = Realismo.material('pasto', { repetir: [lado / 3.5, lado / 3.5], color: 0xd8d8d0 });
+        mat.vertexColors = true;
+        // Sin mapa de rugosidad: el de la foto tiene zonas lisas que reflejaban
+        // el cielo y el pasto se veia blanquecino, como mojado.
+        if (mat.roughnessMap) { mat.roughnessMap.dispose(); mat.roughnessMap = null; }
+        // En equipos flojos (Realismo.liviano) el suelo es solo el pasto de foto:
+        // la mezcla cuesta tres lecturas de textura mas por pixel en toda la pantalla.
+        if (Realismo.liviano || !reales.sueloTierra) return mat;
+        const pos = geo.attributes.position;
+        const mezcla = new Float32Array(pos.count * 2);
+        const paso = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+        for (let i = 0; i < pos.count; i++) {
+            const x = pos.getX(i), z = pos.getZ(i), y = pos.getY(i);
+            const pendiente = Math.hypot(alturaTerreno(x + 2, z) - y, alturaTerreno(x, z + 2) - y) / 1.2;
+            const rio = Math.abs(z - (Math.sin(x / 150) * 120 + 350));
+            const claro = Math.hypot(x, z + 20);
+            const tierra = Math.max(paso(0.45, 0.9, pendiente), 1 - paso(36, 46, rio), 0.75 * (1 - paso(26, 42, claro)));
+            // hojarasca: dos ondas cruzadas hacen manchas irregulares de decenas de metros
+            const ruido = Math.sin(x * 0.013 + z * 0.006) * Math.sin(z * 0.011 - x * 0.005) + 0.45 * Math.sin(x * 0.037 + 1.3) * Math.sin(z * 0.031 + 0.7);
+            mezcla[i * 2] = tierra;
+            mezcla[i * 2 + 1] = paso(0.0, 0.45, ruido) * (1 - paso(30, 45, claro));
+        }
+        geo.setAttribute('mezcla', new THREE.BufferAttribute(mezcla, 2));
+        mat.onBeforeCompile = sh => {
+            sh.uniforms.mapaTierra = { value: reales.sueloTierra };
+            sh.uniforms.mapaHojas = { value: reales.sueloHojas };
+            sh.vertexShader = 'attribute vec2 mezcla;\nvarying vec2 vMezcla;\n' +
+                sh.vertexShader.replace('#include <uv_vertex>', '#include <uv_vertex>\nvMezcla = mezcla;');
+            sh.fragmentShader = 'uniform sampler2D mapaTierra;\nuniform sampler2D mapaHojas;\nvarying vec2 vMezcla;\n' +
+                sh.fragmentShader.replace('#include <map_fragment>', `
+                    // el pasto se mezcla con el mismo pasto a otra escala: asi no
+                    // se ve la baldosa repetida cada 3 m hasta el horizonte
+                    vec4 suelo = mix(texture2D(map, vMapUv), texture2D(map, vMapUv * 0.131 + 0.37), 0.4);
+                    suelo = mix(suelo, texture2D(mapaHojas, vMapUv * 0.8), vMezcla.y);
+                    // la foto de tierra es clara: se oscurece para que parezca tierra humeda de bosque
+                    suelo = mix(suelo, texture2D(mapaTierra, vMapUv * 0.9) * vec4(0.55, 0.5, 0.45, 1.0), vMezcla.x);
+                    diffuseColor *= suelo;`);
+        };
+        return mat;
+    }
+
     createWorld() {
         const textures = this.generateTextures();
+        const reales = this.materialesReales();
 
         // Ground: una malla de 1240 m con un vertice cada 5 m, levantada con el
         // relieve. Antes era un disco plano: toda la arena era una mesa.
@@ -2086,7 +2415,8 @@ class RealWorldSim {
             colores[i * 3 + 2] = (0.88 - h * 0.3) * luz;
         }
         groundGeo.setAttribute('color', new THREE.BufferAttribute(colores, 3));
-        const groundMat = new THREE.MeshStandardMaterial({ map: textures.grass, roughness: 1, vertexColors: true });
+        const groundMat = reales ? this.materialSuelo(groundGeo, lado, reales)
+            : new THREE.MeshStandardMaterial({ map: textures.grass, roughness: 1, vertexColors: true });
         const ground = new THREE.Mesh(groundGeo, groundMat);
         ground.receiveShadow = true;
         this.scene.add(ground);
@@ -2109,10 +2439,13 @@ class RealWorldSim {
         // Positioned ahead of the pedestal ring (~45 units away)
         const OX = 0, OZ = -45;
 
-        const steel = new THREE.MeshStandardMaterial({ color: 0x3a4a55, metalness: 0.9, roughness: 0.2 });
-        const dark = new THREE.MeshStandardMaterial({ color: 0x1e2830, metalness: 0.85, roughness: 0.3 });
-        const accent = new THREE.MeshStandardMaterial({ color: 0x607080, metalness: 0.95, roughness: 0.1 });
-        const woodMat = new THREE.MeshStandardMaterial({ color: 0x5c3a1e, roughness: 0.95 });
+        // Con realismo.js la cornucopia es de oro y bronce, como en la pelicula:
+        // metal de verdad, con los rayones de una foto de chapa.
+        const reales = this.materialesReales();
+        const steel = reales ? reales.oro : new THREE.MeshStandardMaterial({ color: 0x3a4a55, metalness: 0.9, roughness: 0.2 });
+        const dark = reales ? reales.bronce : new THREE.MeshStandardMaterial({ color: 0x1e2830, metalness: 0.85, roughness: 0.3 });
+        const accent = reales ? reales.oroPulido : new THREE.MeshStandardMaterial({ color: 0x607080, metalness: 0.95, roughness: 0.1 });
+        const woodMat = reales ? reales.madera : new THREE.MeshStandardMaterial({ color: 0x5c3a1e, roughness: 0.95 });
         const ironMat = new THREE.MeshStandardMaterial({ color: 0x9a9a9a, metalness: 0.8, roughness: 0.3 });
         const bladeMat = new THREE.MeshStandardMaterial({ color: 0xc8d0d8, metalness: 0.95, roughness: 0.1 });
         const stringMat = new THREE.MeshStandardMaterial({ color: 0xd2b48c, roughness: 1 });
@@ -2128,7 +2461,7 @@ class RealWorldSim {
         };
 
         // ── Ground base slab ─────────────────────
-        p(new THREE.Mesh(new THREE.BoxGeometry(24, 0.4, 14), new THREE.MeshStandardMaterial({ color: 0x4a4a4a, roughness: 0.9 })), 0, 0.2, 0);
+        p(new THREE.Mesh(new THREE.BoxGeometry(24, 0.4, 14), reales ? reales.losa : new THREE.MeshStandardMaterial({ color: 0x4a4a4a, roughness: 0.9 })), 0, 0.2, 0);
 
         // ── Main horn body: tapered angular hull ──
         // We build the horn as a series of cross-section boxes that get smaller toward the tip
@@ -2197,9 +2530,10 @@ class RealWorldSim {
         this.solidBoxes.push({ x1: OX - 10.2, x2: OX - 9.0, z1: OZ + 4.4, z2: OZ + 5.6, h: 10 });
 
         // ── Weapon Crates scattered in front of Cornucopia ──
-        const crateMat = new THREE.MeshStandardMaterial({ color: 0x7a5c2e, roughness: 0.9 });
-        const crateEdge = new THREE.MeshStandardMaterial({ color: 0x4a3010, roughness: 0.95 });
-        const crateIron = new THREE.MeshStandardMaterial({ color: 0x888888, metalness: 0.6, roughness: 0.4 });
+        const mr = this.materialesReales();   // tablas, listones y herrajes de foto
+        const crateMat = mr ? mr.madera : new THREE.MeshStandardMaterial({ color: 0x7a5c2e, roughness: 0.9 });
+        const crateEdge = mr ? mr.maderaOscura : new THREE.MeshStandardMaterial({ color: 0x4a3010, roughness: 0.95 });
+        const crateIron = mr ? mr.herraje : new THREE.MeshStandardMaterial({ color: 0x888888, metalness: 0.6, roughness: 0.4 });
 
         const makeCrate = (x, z, type, icon) => {
             const wg = new THREE.Group();
@@ -2230,7 +2564,8 @@ class RealWorldSim {
 
             wg.position.set(wx, 0, wz);
             wg.rotation.y = (x * 3.7 + z * 1.3) % (Math.PI * 2); // pseudo-random angle
-            Personaje.fundir(wg);   // doce tablas y herrajes: una sola malla
+            if (mr) this.fundirConTexturas(wg);   // doce tablas y herrajes: una malla, 3 dibujados
+            else Personaje.fundir(wg);   // doce tablas y herrajes: una sola malla
             wg.traverse(c => { if (c.isMesh) { c.castShadow = true; c.receiveShadow = true; } });
             this.scene.add(wg);
             this.weaponItems.push({ mesh: wg, x: wx, z: wz, type, icon });
@@ -2277,14 +2612,17 @@ class RealWorldSim {
             this.arenaRadius + wallThickness, this.arenaRadius + wallThickness,
             wallHeight, segments, 1, true
         );
-        const wall = new THREE.Mesh(wallGeo, new THREE.MeshStandardMaterial({
+        // Con realismo.js el borde es un acantilado de roca de foto.
+        const mr = this.materialesReales();
+        if (mr) mr.pared.side = THREE.BackSide;
+        const wall = new THREE.Mesh(wallGeo, mr ? mr.pared : new THREE.MeshStandardMaterial({
             map: stoneTex, color: 0x888888, roughness: 0.95, side: THREE.BackSide
         }));
         wall.position.y = wallHeight / 2 - 1;
         this.scene.add(wall);
 
         const capGeo = new THREE.RingGeometry(this.arenaRadius, this.arenaRadius + wallThickness, segments);
-        const cap = new THREE.Mesh(capGeo, new THREE.MeshStandardMaterial({ map: stoneTex, side: THREE.DoubleSide }));
+        const cap = new THREE.Mesh(capGeo, mr ? mr.tapa : new THREE.MeshStandardMaterial({ map: stoneTex, side: THREE.DoubleSide }));
         cap.rotation.x = -Math.PI / 2;
         cap.position.y = wallHeight - 1;
         this.scene.add(cap);
@@ -2332,14 +2670,18 @@ class RealWorldSim {
         };
 
         // Water surface
-        const water = new THREE.Mesh(ribbon(riverWidth, 0.05), new THREE.MeshStandardMaterial({
+        // Con realismo.js: agua oscura y transparente que refleja el cielo, con
+        // un oleaje fino que se mueve (updateDayNight), lecho de arena y barrancas de tierra.
+        const mr = this.materialesReales();
+        if (mr) this.aguaMat = mr.agua;
+        const water = new THREE.Mesh(ribbon(riverWidth, 0.05), mr ? mr.agua : new THREE.MeshStandardMaterial({
             map: waterTex, color: 0x40e0d0, transparent: true, opacity: 0.65,
             roughness: 0.1, metalness: 0.3, side: THREE.DoubleSide
         }));
         this.scene.add(water);
 
         // Bottom
-        const bottom = new THREE.Mesh(ribbon(riverWidth, -riverDepth), new THREE.MeshStandardMaterial({
+        const bottom = new THREE.Mesh(ribbon(riverWidth, -riverDepth), mr ? mr.lecho : new THREE.MeshStandardMaterial({
             map: groundTex, color: 0x2e3b18, roughness: 1, side: THREE.DoubleSide
         }));
         bottom.receiveShadow = true;
@@ -2369,7 +2711,7 @@ class RealWorldSim {
             g.computeVertexNormals();
             return g;
         };
-        const wallMat = new THREE.MeshStandardMaterial({ map: groundTex, color: 0x222211, roughness: 1, side: THREE.DoubleSide });
+        const wallMat = mr ? mr.barranca : new THREE.MeshStandardMaterial({ map: groundTex, color: 0x222211, roughness: 1, side: THREE.DoubleSide });
         this.scene.add(new THREE.Mesh(wallRibbon(1), wallMat));
         this.scene.add(new THREE.Mesh(wallRibbon(-1), wallMat));
     }
@@ -2381,7 +2723,8 @@ class RealWorldSim {
         if (!this.riverCurve) return;
         const count = 1000;
         const rockGeo = new THREE.DodecahedronGeometry(1.0, 0);
-        const rockMat = new THREE.MeshStandardMaterial({ color: 0x666666, roughness: 0.9 });
+        const mr = this.materialesReales();
+        const rockMat = mr ? mr.roca : new THREE.MeshStandardMaterial({ color: 0x666666, roughness: 0.9 });
         const mesh = new THREE.InstancedMesh(rockGeo, rockMat, count);
         mesh.castShadow = false;
 
@@ -2433,7 +2776,8 @@ class RealWorldSim {
     createPedestals() {
         const count = 24, radius = 15;
         const geo = new THREE.CylinderGeometry(1.2, 1.2, 0.6, 16);
-        const mat = new THREE.MeshStandardMaterial({ color: 0x666666, metalness: 0.6, roughness: 0.2 });
+        const mr = this.materialesReales();
+        const mat = mr ? mr.pedestal : new THREE.MeshStandardMaterial({ color: 0x666666, metalness: 0.6, roughness: 0.2 });
         for (let i = 0; i < count; i++) {
             const angle = (i / count) * Math.PI * 2;
             const px = Math.cos(angle) * radius, pz = Math.sin(angle) * radius;
@@ -2494,9 +2838,11 @@ class RealWorldSim {
         const pineTrunkGeo = new THREE.CylinderGeometry(0.3, 0.5, 1, 8);
         const pineLeavesGeo = new THREE.SphereGeometry(4, 8, 8);
 
-        const trunkMat = new THREE.MeshStandardMaterial({ map: barkTex });
-        const leavesMat = new THREE.MeshStandardMaterial({ color: 0x1a451b });
-        const pineLeavesMat = new THREE.MeshStandardMaterial({ color: 0x2d5a27 });
+        // Con realismo.js: corteza de madera de foto y copas con hojas de foto.
+        const mr = this.materialesReales();
+        const trunkMat = mr ? mr.corteza : new THREE.MeshStandardMaterial({ map: barkTex });
+        const leavesMat = mr ? mr.copa : new THREE.MeshStandardMaterial({ color: 0x1a451b });
+        const pineLeavesMat = mr ? mr.copaPino : new THREE.MeshStandardMaterial({ color: 0x2d5a27 });
 
         const tipos = { trunk: [], leaves: [], pineTrunk: [], pineLeaves: [] };
 
@@ -2552,7 +2898,8 @@ class RealWorldSim {
         const bushColors = [0x224411, 0x11330a, 0x334a1a];
 
         // Since different colors, we split bushes into 3 InstancedMeshes
-        const bushMats = bushColors.map(c => new THREE.MeshStandardMaterial({ color: c, roughness: 1 }));
+        const mr = this.materialesReales();
+        const bushMats = mr ? mr.arbustos : bushColors.map(c => new THREE.MeshStandardMaterial({ color: c, roughness: 1 }));
 
         // Flowers
         const flowerCount = 3000;
@@ -2563,7 +2910,7 @@ class RealWorldSim {
         // Twigs: small cylinders
         const twigCount = 1500;
         const twigGeo = new THREE.CylinderGeometry(0.04, 0.04, 1, 6);
-        const twigMat = new THREE.MeshStandardMaterial({ color: 0x4a3a2a, roughness: 1 });
+        const twigMat = mr ? mr.ramita : new THREE.MeshStandardMaterial({ color: 0x4a3a2a, roughness: 1 });
         const ramas = [];
 
         const dummy = new THREE.Object3D();
@@ -3255,6 +3602,7 @@ class RealWorldSim {
         if (esNoche) this.sun.color.setRGB(0.62, 0.72, 1.0);
         else this.sun.color.setHSL(0.1, 0.5 * sunsetFactor, 1.0);
         this.actualizarCieloNocturno(sunX, sunY, esNoche, moonFactor);
+        this.esNocheSonido = esNoche;
 
         // Sky / Fog Colors
         const skyDay = new THREE.Color(0x87ceeb);
@@ -3272,6 +3620,19 @@ class RealWorldSim {
             this.skyColors.horizonte.copy(currentSky);
             this.skyColors.cenit.copy(currentSky)
                 .lerp(new THREE.Color(0x1b4c96), 0.55 * dayFactor + 0.25);
+        }
+        // La foto del cielo aparece con el dia y se tiñe al amanecer/atardecer.
+        if (this.cieloFoto && this.cieloFoto.mapa.value) {
+            const f = Math.min(1, Math.max(0, (dayFactor - 0.04) / 0.3));
+            this.cieloFoto.fuerza.value = f * f * (3 - 2 * f);
+            this.cieloFoto.tinte.value.setRGB(1, 1, 1)
+                .lerp(new THREE.Color(1.0, 0.62, 0.42), sunsetFactor * 0.55)
+                .multiplyScalar(0.55 + 0.45 * dayFactor);
+        }
+        // El agua corre: el relieve de la superficie se desliza despacio.
+        if (this.aguaMat && this.aguaMat.normalMap) {
+            this.aguaMat.normalMap.offset.x += dt * 0.012;
+            this.aguaMat.normalMap.offset.y += dt * 0.004;
         }
 
         // El reflejo del cielo se vuelve a tomar cada tanto, no en cada cuadro:
@@ -3748,6 +4109,7 @@ class RealWorldSim {
 
             if (this.red) this.red.golpe(item.type);
             if (this.meshParts.personaje) Personaje.accion(this.meshParts.personaje, 'tajo');
+            this.playSound('swing', item.type === 'Sword' ? 0.8 : 0.6);
             const range = item.type === 'Sword' ? 3.5 : 2.2;
             const dmg = item.type === 'Sword' ? 1.0 : 0.6; // 2 hits with sword = 2hp (deer)
 
@@ -3765,6 +4127,7 @@ class RealWorldSim {
                     const toA = a.mesh.position.clone().sub(this.player.position).normalize();
                     if (dir.dot(toA) > 0.4) {
                         a.hp -= dmg;
+                        this.playSound('hitFlesh', 0.8);
                         if (a.hp <= 0) {
                             this.killAnimal(a, j);
                         } else {
@@ -3808,6 +4171,7 @@ class RealWorldSim {
             type: item.type
         });
         if (this.meshParts.personaje) Personaje.accion(this.meshParts.personaje, 'tiro');
+        this.playSound(item.type === 'Bow' ? 'bow' : 'throw', 0.4 + power * 0.5);
         // El vuelo que CUENTA lo calcula el servidor; este es el que se ve.
         if (this.red) this.red.tiro(item.type, start, velocity);
 
@@ -3870,6 +4234,7 @@ class RealWorldSim {
         m.lookAt(m.position.clone().sub(v));
         this.scene.add(m);
         this.projectiles.push({ mesh: m, velocity: v, life: 0, maxLife: 8, type: tipo, ajeno: true });
+        this.playSound(tipo === 'Bow' ? 'bow' : 'throw', 0.7, m.position);
     }
 
     // ─────────────────────────────────────────────
@@ -3950,6 +4315,7 @@ class RealWorldSim {
             if (p.mesh.position.y <= groundHere) {
                 p.mesh.position.y = groundHere;
                 stickIt(0.18);   // embed tip 18 cm into ground
+                this.playSound('hitGround', 0.6, p.mesh.position);
                 hit = true;
             }
 
@@ -3963,6 +4329,7 @@ class RealWorldSim {
                     const trunkR = Math.min(obj.r * 0.45, 0.55); // trunk is narrower than crown
                     if (dx * dx + dz * dz < trunkR * trunkR && p.mesh.position.y < (obj.base || 0) + 7) {
                         stickIt(0.12);   // embed tip into bark
+                        this.playSound('hitWood', 0.7, p.mesh.position);
                         hit = true;
                         break;
                     }
@@ -3984,6 +4351,7 @@ class RealWorldSim {
 
                         // Impact effect: small red flash or just stick it
                         stickIt(0.05);
+                        this.playSound('hitFlesh', 0.7, p.mesh.position);
                         hit = true;
 
                         if (a.hp <= 0) {
