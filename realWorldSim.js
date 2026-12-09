@@ -62,6 +62,33 @@ class RealWorldSim {
         otro: [[0, -0.03, 0.02], [-0.3, 0, 0.1], 0.9],
     };
 
+    // Primera persona con brazos de verdad: las cosas van a tamaño real y lo
+    // bastante cerca para que la mano llegue. [agarre (en el arma), donde va el
+    // agarre (en la camara), giro, escala]. Sin brazos se usan las poses de antes.
+    static POSE_FP = {
+        Sword: [[0, -0.05, 0], [0.25, -0.3, -0.5], [0.25, -0.3, 0.06], 1],
+        Knife: [[0, -0.06, 0], [0.24, -0.3, -0.46], [0.2, -0.25, 0.05], 1],
+        Spear: [[0, -0.3, 0], [0.22, -0.3, -0.38], [-Math.PI / 2 + 0.22, 0.12, -0.1], 1],
+        Bow: [[0, 0, 0], [-0.17, -0.2, -0.55], [0.12, Math.PI * 0.5, -0.16], 0.8],
+        Bottle: [[0, 0, 0], [0.26, -0.34, -0.55], [0.1, -0.2, 0.15], 1],
+        Rama: [[0, 0, 0], [0.22, -0.27, -0.5], [0.5, -0.9, 0.35], 1],
+        Muslo: [[0, 0, 0], [0.22, -0.28, -0.42], [0.1, 0, 0], 1],
+        Costilla: [[0, 0, 0], [0.22, -0.28, -0.42], [-0.2, 0.4, 0.1], 1],
+        Lighter: [[0, -0.03, 0], [0.2, -0.25, -0.4], [-0.1, -0.2, 0.1], 1],
+    };
+    // Como agarra cada mano (en el espacio del arma): en = el punto que agarra,
+    // f = para donde apuntan los nudillos, palma = para donde mira la palma.
+    static MANOS_FP = {
+        Sword: { der: { en: 'agarre', f: [0, 0, -1], palma: [-1, 0, 0], dedos: 1.35 } },
+        Knife: { der: { en: 'agarre', f: [0, 0, -1], palma: [-1, 0, 0], dedos: 1.35 } },
+        Spear: { der: { en: 'agarre', f: [-1, 0, 0], palma: [0, 0, 1], dedos: 1.35 } },
+        Bow: {
+            izq: { en: [0, 0, 0], f: [1, 0, 0], palma: [0, 0, 1], dedos: 1.35 },
+            der: { en: [-0.12, 0, 0], f: [1, 0, 0], palma: [0, 0, -1], dedos: 0.9, tira: true },
+        },
+        otro: { der: { en: 'agarre', f: [0, 0, -1], palma: [-1, 0, 0], dedos: 1.15 } },
+    };
+
     constructor(gender = 'male', playerName = 'Katniss', shouldLoad = false, customColors = null, opciones = {}) {
         // En linea la semilla la manda el servidor (el mismo bosque para todos);
         // sin conexion, cualquiera.
@@ -277,6 +304,7 @@ class RealWorldSim {
         this.setupControls();
         this.createWorld();
         this.createPlayerMesh();
+        this.crearBrazosFP();
         this.setupMinimap();
         this.setupStartingInventory();
 
@@ -1060,12 +1088,30 @@ class RealWorldSim {
             const mat = new THREE.MeshStandardMaterial({ color: 0x8b4513, roughness: 1 });
             const geo = new THREE.BoxGeometry(0.4, 0.4, 0.4);
             const mesh = new THREE.Mesh(geo, mat);
-            mesh.position.set(lx, alturaTerreno(lx, lz) + 0.2, lz);
-            mesh.rotation.y = Math.random() * Math.PI;
-            this.scene.add(mesh);
+            // la carne de verdad tirada en el pasto (cruda): un grupo para poder vestirla
+            const g = new THREE.Group();
+            g.add(mesh);
+            g.position.set(lx, alturaTerreno(lx, lz) + 0.2, lz);
+            g.rotation.y = Math.random() * Math.PI;
+            this.scene.add(g);
+            if (window.ArenaReal) this.vestir(g, type === 'Muslo' ? 'muslo' : 'costilla', {
+                eje: 'max', tam: type === 'Muslo' ? 0.28 : 0.34, base: true,
+                despues: (grupo, env) => env.traverse(o => {
+                    if (!o.isMesh) return;
+                    o.material = o.material.clone();
+                    o.material.color = new THREE.Color(1.25, 0.62, 0.6);
+                }),
+            });
 
-            this.weaponItems.push({ type, icon, x: lx, z: lz, mesh });
+            this.weaponItems.push({ type, icon, x: lx, z: lz, mesh: g });
         }
+    }
+
+    // El cajon de armas: el de madera de Poly Haven, del tamaño del de tablas.
+    vestirCajon(wg) {
+        if (!window.ArenaReal) return;
+        // un poco mas largo que el de tablas: el de verdad es bajo (un baul), y asi abulta lo mismo
+        this.vestir(wg, 'cajon', { eje: 'x', ejeModelo: 'max', tam: 1.3, base: true, sombra: true });
     }
 
     addToInventory(type, icon, count = 1, extraData = {}) {
@@ -1184,6 +1230,11 @@ class RealWorldSim {
             dummy.updateMatrix();
             twig.mesh.setMatrixAt(twig.indice, dummy.matrix);
             twig.mesh.instanceMatrix.needsUpdate = true;
+            // y la rama de verdad que la tapa (mismo orden en su parcela)
+            for (const r of twig.mesh.userData.reales || []) {
+                r.setMatrixAt(twig.indice, dummy.matrix);
+                r.instanceMatrix.needsUpdate = true;
+            }
 
             // Mark as collected in metadata
             twig.collected = true;
@@ -1327,6 +1378,7 @@ class RealWorldSim {
         if (mr) this.fundirConTexturas(wg);
         wg.traverse(c => { if (c.isMesh) { c.castShadow = true; c.receiveShadow = true; } });
         this.scene.add(wg);
+        this.vestirCajon(wg);
 
         // ── 5. Register as a pickupable item ─────────
         this.weaponItems.push({ mesh: wg, x: px, z: pz, type: item.type, icon: item.icon });
@@ -1593,8 +1645,10 @@ class RealWorldSim {
             transparent: true,
             opacity: 0.8
         });
-        const fire = new THREE.Mesh(fireGeo, fireMat);
-        fire.position.set(0, 0.35 * s, 0);
+        // Con reales.js las llamas son sprites (fuego dibujado), no un cono
+        const llamas = this.fuegoReal(0.75, 1.1);
+        const fire = llamas || new THREE.Mesh(fireGeo, fireMat);
+        fire.position.set(0, llamas ? 0.05 : 0.35 * s, 0);
         fire.scale.set(s, s, s);
         fire.userData.baseScale = s;
         fg.add(fire);
@@ -1616,10 +1670,12 @@ class RealWorldSim {
         cf.smokeParticles = [];
         const smokeGeo = new THREE.SphereGeometry(0.18, 5, 5);
         const smokeMat = new THREE.MeshStandardMaterial({ color: 0x555555, transparent: true, opacity: 0.5 });
+        const humoReal = window.ArenaReal ? window.ArenaReal.materialHumo() : null;
         for (let i = 0; i < 25; i++) {
-            const sm = new THREE.Mesh(smokeGeo, smokeMat.clone());
+            // humo: sprites con una nube difusa (o las esferas de antes, sin reales.js)
+            const sm = humoReal ? new THREE.Sprite(humoReal.clone()) : new THREE.Mesh(smokeGeo, smokeMat.clone());
             sm.position.set((Math.random() - 0.5) * 0.3, 0.5 + Math.random() * 15, (Math.random() - 0.5) * 0.3);
-            sm.scale.setScalar((0.7 + Math.random() * 1.5) * s);
+            sm.scale.setScalar((0.7 + Math.random() * 1.5) * s * (humoReal ? 0.55 : 1));
             fg.add(sm);
             cf.smokeParticles.push({ mesh: sm, speed: 0.8 + Math.random() * 2.0, offset: Math.random() * Math.PI * 2 });
         }
@@ -1717,14 +1773,26 @@ class RealWorldSim {
     addStickToVisual(cf) {
         const woodMat = new THREE.MeshStandardMaterial({ color: 0x4a3a2a, roughness: 1.0 });
         const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.6, 6), woodMat);
+        // la forma va adentro de un grupo y se inclina el grupo: asi la rama de
+        // verdad (reales.js) se mide derecha y queda igual de inclinada
+        const palo = new THREE.Group();
+        palo.add(stick);
 
         // Arrange sticks in a "teepee" or pile shape based on count
         const i = cf.sticks - 1;
         const angle = (i / 5) * Math.PI * 2;
-        stick.rotation.set(0.6, angle, 0); // Lean inward
-        stick.position.set(Math.cos(angle) * 0.15, 0.2, Math.sin(angle) * 0.15);
+        palo.rotation.set(0.6, angle, 0); // Lean inward
+        palo.position.set(Math.cos(angle) * 0.15, 0.2, Math.sin(angle) * 0.15);
 
-        cf.mesh.add(stick);
+        cf.mesh.add(palo);
+        this.vestir(palo, 'rama', { eje: 'y', ejeModelo: 'max', giro: [-Math.PI / 2, 0, 0] });   // de Z (como viene) a Y (como el palo)
+        // la primera rama arma el fogon: un anillo de piedras de verdad (Poly Haven)
+        if (cf.sticks === 1 && window.ArenaReal) window.ArenaReal.pieza('fogon').then(p => {
+            const anillo = window.ArenaReal.copia(p);
+            anillo.scale.setScalar(1.3 / Math.max(p.tam.x, p.tam.z));
+            anillo.position.y = -0.03;
+            cf.mesh.add(anillo);
+        }).catch(() => {});
     }
 
     // Update the Bottle HUD slot to show current fill %
@@ -1800,6 +1868,180 @@ class RealWorldSim {
         el.style.opacity = '1';
         clearTimeout(this._itemMsgTimer);
         this._itemMsgTimer = setTimeout(() => { el.style.opacity = '0'; }, 2200);
+    }
+
+    // ─────────────────────────────────────────────
+    // MODELOS DE VERDAD (reales.js)
+    // ─────────────────────────────────────────────
+    // Viste algo armado con formas (cajas, cilindros, conos) con su modelo 3D de
+    // verdad: cuando el modelo llega de la nube se esconden las formas y queda el
+    // modelo del mismo tamaño y en el mismo lugar. Mientras carga, o sin internet,
+    // se ven las formas de antes. No toca nada del juego: solo lo que se ve.
+    //   op.eje: la medida que se copia ('x' | 'y' | 'z' | 'max', en las formas)
+    //   op.ejeModelo: la medida del modelo que se compara (por defecto, la misma)
+    //   op.tam: medida fija en vez de medir las formas
+    //   op.giro: [x, y, z] giro extra del modelo; op.base: apoyado abajo (no centrado)
+    //   op.despues(g, envoltura, pieza): para agregar algo (la flecha del arco, la llama)
+    vestir(g, clave, op = {}) {
+        const AR = window.ArenaReal;
+        if (!AR || !g) return null;
+        // las formas, medidas en el espacio de g (sin su lugar ni su escala)
+        const caja = new THREE.Box3(), m = new THREE.Matrix4();
+        g.updateMatrixWorld(true);
+        const inv = g.matrixWorld.clone().invert();
+        g.traverse(o => {
+            if (!o.isMesh || !o.geometry || o.userData.sinMedir) return;
+            if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+            caja.union(o.geometry.boundingBox.clone().applyMatrix4(m.multiplyMatrices(inv, o.matrixWorld)));
+        });
+        if (caja.isEmpty()) return null;
+        return AR.pieza(clave).then(p => {
+            if (g.userData.vestido) return;
+            g.userData.vestido = true;
+            const real = AR.copia(p, !!op.sombra);
+            const centro = new THREE.Group();   // el modelo con su centro en el origen
+            centro.add(real); real.position.y = -p.tam.y / 2;
+            if (op.giro) centro.rotation.set(op.giro[0], op.giro[1], op.giro[2]);
+            const env = new THREE.Group(); env.add(centro);
+            const ct = caja.getSize(new THREE.Vector3()), cc = caja.getCenter(new THREE.Vector3());
+            const eje = op.eje || 'max', ejeM = op.ejeModelo || eje;
+            const medida = op.tam || (eje === 'max' ? Math.max(ct.x, ct.y, ct.z) : ct[eje]);
+            const suya = ejeM === 'max' ? Math.max(p.tam.x, p.tam.y, p.tam.z) : p.tam[ejeM];
+            const k = medida / Math.max(suya, 1e-6);
+            env.scale.setScalar(k);
+            env.position.copy(cc);
+            // fuera las formas
+            g.traverse(o => { if (o.isMesh && !o.userData.real && !(o.parent && o.parent.userData.real)) o.visible = false; });
+            g.add(env);
+            if (op.base) {   // apoyado donde se apoyaban las formas
+                g.updateMatrixWorld(true);
+                const b = new THREE.Box3();
+                const inv2 = g.matrixWorld.clone().invert();
+                env.traverse(o => { if (o.isMesh) { if (!o.geometry.boundingBox) o.geometry.computeBoundingBox(); b.union(o.geometry.boundingBox.clone().applyMatrix4(m.multiplyMatrices(inv2, o.matrixWorld))); } });
+                env.position.y += caja.min.y - b.min.y;
+            }
+            if (op.despues) op.despues(g, env, p);
+            return env;
+        }).catch(e => { console.warn('ArenaReal:', clave, e); return null; });
+    }
+
+    // Que modelo lleva cada cosa de la mano. La forma de antes queda debajo
+    // (y es la que se mide): los modelos salen del mismo tamaño.
+    vestirArma(g, type) {
+        const AR = window.ArenaReal;
+        if (!AR) return;
+        if (type === 'Sword') this.vestir(g, 'espada', { eje: 'y' });
+        else if (type === 'Knife') this.vestir(g, 'cuchillo', { eje: 'y' });
+        else if (type === 'Spear') this.vestir(g, 'lanza', { eje: 'y' });
+        else if (type === 'Bow') this.vestir(g, 'arco', {
+            eje: 'y',
+            despues: (grupo, env) => {
+                // la flecha montada: de la cuerda (-X) hacia adelante (+X)
+                AR.pieza('flecha').then(pf => {
+                    env.updateMatrixWorld(true);
+                    const b = new THREE.Box3();
+                    const inv = env.matrixWorld.clone().invert(), mm = new THREE.Matrix4();
+                    env.traverse(o => { if (o.isMesh) b.union(o.geometry.boundingBox.clone().applyMatrix4(mm.multiplyMatrices(inv, o.matrixWorld))); });
+                    const fl = AR.copia(pf);
+                    const largo = (b.max.y - b.min.y) * 0.82;
+                    const kf = largo / pf.tam.y;
+                    const f = new THREE.Group(); f.add(fl);
+                    f.scale.setScalar(kf);
+                    f.rotation.z = -Math.PI / 2;           // la punta (+Y) mira a +X
+                    f.position.set(b.min.x, -pf.tam.x * kf * 0.1, 0);   // el culatin en la cuerda
+                    env.add(f);
+                    grupo.userData.flecha = f;
+                }).catch(() => {});
+            },
+        });
+        else if (type === 'Bottle') this.vestir(g, 'termo', { eje: 'y' });
+        else if (type === 'Rama') this.vestir(g, 'rama', { eje: 'max', ejeModelo: 'max', giro: [0, Math.PI / 2, 0] });   // la rama viene a lo largo de Z
+        else if (type === 'Muslo' || type === 'Costilla') {
+            const invItem = this.inventory[this.activeSlot];
+            const cocido = !!(invItem && invItem.isCooked);
+            this.vestir(g, type === 'Muslo' ? 'muslo' : 'costilla', {
+                eje: 'max', tam: type === 'Muslo' ? 0.2 : 0.22,
+                // crudo: la carne rosada; cocido: dorada (el modelo ya viene asado)
+                despues: (grupo, env) => {
+                    if (cocido) return;
+                    env.traverse(o => {
+                        if (!o.isMesh) return;
+                        o.material = o.material.clone();
+                        o.material.color = new THREE.Color(1.25, 0.62, 0.6);
+                    });
+                },
+            });
+        } else if (type === 'Lighter') this.vestir(g, 'encendedor', {
+            eje: 'max', tam: 0.1,
+            despues: (grupo, env) => {
+                // la llama sale de la chimenea: arriba del cuerpo (la tapa abierta queda a -X)
+                const fuego = AR.llama(0.025, 0.055, 2, 0xffa850);
+                grupo.updateMatrixWorld(true);
+                const b = new THREE.Box3(), inv = grupo.matrixWorld.clone().invert(), mm = new THREE.Matrix4();
+                env.traverse(o => { if (o.isMesh) b.union(o.geometry.boundingBox.clone().applyMatrix4(mm.multiplyMatrices(inv, o.matrixWorld))); });
+                fuego.position.set(b.max.x - (b.max.x - b.min.x) * 0.27, b.max.y - 0.012, (b.min.z + b.max.z) / 2);
+                grupo.add(fuego);
+            },
+        });
+    }
+
+    // Llamas de sprites para una fogata (la base en y = 0). Devuelve un grupo
+    // que se puede estirar igual que el cono de antes.
+    fuegoReal(ancho = 0.7, alto = 1.0) {
+        const AR = window.ArenaReal;
+        if (!AR) return null;
+        const fuego = AR.llama(ancho, alto, 4);
+        fuego.add(AR.llama(ancho * 0.5, alto * 0.55, 2, 0x8a6a34));   // el centro, mas claro
+        return fuego;
+    }
+
+    // ─────────────────────────────────────────────
+    // BRAZOS EN PRIMERA PERSONA (reales.js)
+    // ─────────────────────────────────────────────
+    // Un cuerpo de verdad (Personas) con la ropa y la piel del tributo, pegado a
+    // la camara: solo se ven los brazos, y un IK pone las manos en el arma.
+    crearBrazosFP() {
+        const AR = window.ArenaReal;
+        if (!AR || !window.Personas || this.brazosFP) return;
+        const a = this.customColors || (window.Personaje && Personaje.defectos ? Personaje.defectos(this.gender) : {});
+        const ropa = new THREE.Color(a.clothes || '#3d5a28').lerp(new THREE.Color(0xffffff), 0.55);
+        const pielCol = new THREE.Color(a.skin || '#e8b882');
+        const luz = 0.3 * pielCol.r + 0.59 * pielCol.g + 0.11 * pielCol.b;
+        this.brazosFP = AR.brazos({
+            padre: this.camera, tipo: this.gender === 'female' ? 'mujer' : 'hombre', altura: 1.72,
+            ropa: ropa.getHex(), piel: Math.max(0, Math.min(1, (luz - 0.25) / 0.55)), semilla: 3,
+            ojo: new THREE.Vector3(0, -0.08, 0.06), estirar: 1.12,   // hombros mas abajo: los antebrazos no tapan el medio
+            alListo: () => this.equipWeapon(this.activeSlot),   // las poses cambian a tamaño real
+        });
+    }
+
+    moverBrazosFP() {
+        const B = this.brazosFP;
+        if (!B || !B.listo) return;
+        const item = this.inventory[this.activeSlot];
+        const wm = this.heldWeaponMesh;
+        B.visible = this.cameraMode === 'first' && !!item && !!wm && wm.parent === this.camera && !this._isDead;
+        if (!B.visible) { B.raiz.visible = false; return; }
+        const pose = RealWorldSim.POSE_FP[item.type];
+        const manos = RealWorldSim.MANOS_FP[item.type] || RealWorldSim.MANOS_FP.otro;
+        wm.updateMatrix();
+        const metas = {};
+        for (const lado of ['der', 'izq']) {
+            const m = manos[lado], L = B.lados[lado];
+            // la mano que no se usa se achica a nada (si no, cuelga en el borde de la pantalla)
+            L.arm.scale.setScalar(m ? 1 : 1e-3);
+            if (!m) continue;
+            const en = m.en === 'agarre' ? (pose ? pose[0] : [0, 0, 0]) : m.en;
+            const agarre = new THREE.Vector3(en[0], en[1], en[2]).applyMatrix4(wm.matrix);
+            const f = new THREE.Vector3(...m.f).applyQuaternion(wm.quaternion).normalize();
+            const palma = new THREE.Vector3(...m.palma).applyQuaternion(wm.quaternion).normalize();
+            // la muñeca queda atras del agarre: lo que se agarra esta en el puño
+            const p = agarre.addScaledVector(f, -0.075).addScaledVector(palma, -0.03);
+            // el arco: la mano de la cuerda se va para atras al cargar
+            if (m.tira && this.isCharging) p.z += (this.chargeAmount || 0) * 0.22;
+            metas[lado] = { p, f, palma, dedos: m.dedos };
+        }
+        B.mover(metas);
     }
 
     // ─────────────────────────────────────────────
@@ -2019,6 +2261,7 @@ class RealWorldSim {
         }
 
         g.traverse(c => { if (c.isMesh) c.castShadow = true; });
+        this.vestirArma(g, type);
         return g;
     }
 
@@ -2033,7 +2276,16 @@ class RealWorldSim {
 
         const wm = this.createWeaponMesh(item.type);
 
-        if (this.cameraMode === 'first') {
+        const poseFP = this.brazosFP && this.brazosFP.listo && RealWorldSim.POSE_FP[item.type];
+        if (this.cameraMode === 'first' && poseFP) {
+            // con brazos de verdad: tamaño real, el agarre donde llega la mano
+            const [agarre, donde, giro, escala] = poseFP;
+            wm.rotation.set(giro[0], giro[1], giro[2]);
+            wm.scale.setScalar(escala);
+            const a = new THREE.Vector3(...agarre).multiplyScalar(escala).applyEuler(wm.rotation);
+            wm.position.set(donde[0] - a.x, donde[1] - a.y, donde[2] - a.z);
+            this.camera.add(wm);
+        } else if (this.cameraMode === 'first') {
             if (item.type === 'Bow') {
                 // Bow: vertical limbs along Y, arrow along X.
                 // Rotate 90° around Y → arrow now points along -Z (camera forward).
@@ -2461,7 +2713,7 @@ class RealWorldSim {
         };
 
         // ── Ground base slab ─────────────────────
-        p(new THREE.Mesh(new THREE.BoxGeometry(24, 0.4, 14), reales ? reales.losa : new THREE.MeshStandardMaterial({ color: 0x4a4a4a, roughness: 0.9 })), 0, 0.2, 0);
+        const losa = p(new THREE.Mesh(new THREE.BoxGeometry(24, 0.4, 14), reales ? reales.losa : new THREE.MeshStandardMaterial({ color: 0x4a4a4a, roughness: 0.9 })), 0, 0.2, 0);
 
         // ── Main horn body: tapered angular hull ──
         // We build the horn as a series of cross-section boxes that get smaller toward the tip
@@ -2516,6 +2768,14 @@ class RealWorldSim {
             p(new THREE.Mesh(new THREE.BoxGeometry(16, 0.15, 0.15), accent), -0.5, 3 + l * 2, 5.3);
         }
 
+        // ── El cuerno de verdad ───────────────────
+        // Las cajas de arriba eran un cuerno "a bloques". Ahora es un cuerno
+        // liso que se afina y se enrosca hacia arriba en la punta, con anillos
+        // en relieve, como el de la pelicula. Las cajas quedan (escondidas) y
+        // los choques no cambian: las paredes invisibles son las mismas.
+        g.children.forEach(c => { if (c !== losa) c.visible = false; });
+        g.add(this.crearCuerno(steel));
+
         this.scene.add(g);
 
         // ── Register solid wall colliders ─────────
@@ -2568,6 +2828,7 @@ class RealWorldSim {
             else Personaje.fundir(wg);   // doce tablas y herrajes: una sola malla
             wg.traverse(c => { if (c.isMesh) { c.castShadow = true; c.receiveShadow = true; } });
             this.scene.add(wg);
+            this.vestirCajon(wg);   // el cajon de madera de verdad (Poly Haven)
             this.weaponItems.push({ mesh: wg, x: wx, z: wz, type, icon });
         };
 
@@ -2582,6 +2843,41 @@ class RealWorldSim {
         makeCrate(7, 11, 'Spear', '🗡️');
         makeCrate(-7, 13, 'Spear', '🗡️');
         makeCrate(4, 8, 'Spear', '🗡️');
+    }
+
+    // Un cuerno: un tubo que sigue una curva (boca en x = -9.6, punta enroscada
+    // hacia arriba atras) y se afina hacia la punta. Una sola malla.
+    crearCuerno(material) {
+        const curva = new THREE.CatmullRomCurve3([
+            new THREE.Vector3(-9.6, 5.0, 0), new THREE.Vector3(-4, 4.7, 0), new THREE.Vector3(2, 4.9, 0),
+            new THREE.Vector3(7, 5.9, 0), new THREE.Vector3(10.4, 7.9, 0.4), new THREE.Vector3(12, 10.4, 0.9),
+            new THREE.Vector3(11.4, 12.6, 1.2), new THREE.Vector3(9.9, 13.4, 1.3),
+        ]);
+        const largo = 120, vueltas = 48;
+        const geo = new THREE.TubeGeometry(curva, largo, 1, vueltas, false);
+        const pos = geo.attributes.position, nor = geo.attributes.normal, P = new THREE.Vector3(), N = new THREE.Vector3();
+        for (let i = 0; i <= largo; i++) {
+            const t = i / largo;
+            curva.getPointAt(t, P);
+            // se afina hacia la punta; anillos en relieve cada tanto (y un labio en la boca)
+            const anillo = Math.pow(Math.max(0, Math.cos(t * Math.PI * 16)), 10) * 0.05 * (1 - t);
+            const labio = t < 0.015 ? 0.06 : 0;
+            const r = (0.1 + 4.75 * Math.pow(1 - t, 1.35)) * (1 + anillo + labio);
+            for (let j = 0; j <= vueltas; j++) {
+                const k = i * (vueltas + 1) + j;
+                N.fromBufferAttribute(nor, k);
+                pos.setXYZ(k, P.x + N.x * r, P.y + N.y * r, P.z + N.z * r);
+            }
+        }
+        geo.computeVertexNormals();
+        const mat = material.clone();
+        mat.side = THREE.DoubleSide;   // de adentro tambien se ve (la boca esta abierta)
+        mat.envMapIntensity = 0.75;     // menos espejo: abajo reflejaba el cielo verdoso y parecia de vidrio
+        mat.roughness = 0.38;
+        if (mat.map) mat.map.repeat.set(6, 2);
+        const cuerno = new THREE.Mesh(geo, mat);
+        cuerno.castShadow = true; cuerno.receiveShadow = true;
+        return cuerno;
     }
 
     // ─────────────────────────────────────────────
@@ -2730,6 +3026,7 @@ class RealWorldSim {
 
         const dummy = new THREE.Object3D();
         const azar = azarConSemilla(this.semilla + 1);
+        const reales = [];   // las piedras de verdad (reales.js): alto, ancho y lugar de cada una
         for (let i = 0; i < count; i++) {
             const t = azar();
             const pos = this.riverCurve.getPoint(t);
@@ -2745,6 +3042,7 @@ class RealWorldSim {
                 dummy.rotation.set(0, azar() * Math.PI, 0);
                 dummy.updateMatrix();
                 mesh.setMatrixAt(i, dummy.matrix);
+                reales.push({ x: rx, z: rz, y: -15.2, ancho: 2 * scale, alto: 0.9 * scale, giro: dummy.rotation.y });
                 // These are decorative only — no collision needed
                 continue;
             }
@@ -2761,6 +3059,9 @@ class RealWorldSim {
             dummy.updateMatrix();
             mesh.setMatrixAt(i, dummy.matrix);
 
+            // la de verdad: con la base algo enterrada y la punta donde se pisa (topY)
+            reales.push({ x: rx, z: rz, y: -0.25 * scale, ancho: 1.8 * scale, alto: rockH + 0.25 * scale, giro: dummy.rotation.y });
+
             // Store top-of-rock height for collision
             const rock = { type: 'rock', x: rx, z: rz, r: scale * 0.85, topY: rockH };
             this.rockData.push(rock);
@@ -2768,6 +3069,16 @@ class RealWorldSim {
         }
         mesh.receiveShadow = true;
         this.scene.add(mesh);
+
+        if (window.ArenaReal) window.ArenaReal.pieza('roca').then(p => {
+            const q = new THREE.Quaternion(), Y = new THREE.Vector3(0, 1, 0);
+            const items = reales.map(r => {
+                const kx = r.ancho / Math.max(p.tam.x, p.tam.z), ky = r.alto / p.tam.y;
+                return { x: r.x, z: r.z, m: new THREE.Matrix4().compose(new THREE.Vector3(r.x, r.y, r.z), q.setFromAxisAngle(Y, r.giro), new THREE.Vector3(kx, ky, kx)) };
+            });
+            this.plantarReales('roca', items, { lejos: 250, recibe: true });
+            mesh.visible = false;
+        }).catch(() => {});
     }
 
     // ─────────────────────────────────────────────
@@ -2775,9 +3086,16 @@ class RealWorldSim {
     // ─────────────────────────────────────────────
     createPedestals() {
         const count = 24, radius = 15;
-        const geo = new THREE.CylinderGeometry(1.2, 1.2, 0.6, 16);
+        // la placa de lanzamiento: un disco de metal con el borde biselado (perfil girado)
+        const geo = new THREE.LatheGeometry([
+            new THREE.Vector2(0, -0.3), new THREE.Vector2(1.22, -0.3), new THREE.Vector2(1.26, -0.26),
+            new THREE.Vector2(1.26, 0.18), new THREE.Vector2(1.2, 0.27), new THREE.Vector2(1.05, 0.3),
+            new THREE.Vector2(0.95, 0.28), new THREE.Vector2(0.9, 0.3), new THREE.Vector2(0, 0.3),
+        ], 40);
         const mr = this.materialesReales();
         const mat = mr ? mr.pedestal : new THREE.MeshStandardMaterial({ color: 0x666666, metalness: 0.6, roughness: 0.2 });
+        // acero cepillado: menos espejo (liso reflejaba el cielo y parecia hielo)
+        if (mr) { mat.color.set(0x7d8186); mat.roughness = 0.55; mat.metalness = 0.85; }
         for (let i = 0; i < count; i++) {
             const angle = (i / count) * Math.PI * 2;
             const px = Math.cos(angle) * radius, pz = Math.sin(angle) * radius;
@@ -2796,15 +3114,17 @@ class RealWorldSim {
     // triangulos). Partidos, lo que no esta a la vista ni en el recuadro de la
     // sombra se salta solo.
     repartirEnParcelas(geo, mat, items, opciones = {}) {
-        const lado = 250, grupos = new Map();
+        const lado = opciones.lado || 250, grupos = new Map();
         items.forEach((it, i) => {
             const k = Math.floor((it.x + 700) / lado) * 100 + Math.floor((it.z + 700) / lado);
             if (!grupos.has(k)) grupos.set(k, []);
             grupos.get(k).push(i);
         });
         const lugar = new Array(items.length);
-        for (const indices of grupos.values()) {
+        lugar.parcelas = new Map();   // clave de la parcela -> su InstancedMesh (para cambiarla por la de verdad)
+        for (const [k, indices] of grupos) {
             const im = new THREE.InstancedMesh(geo, mat, indices.length);
+            lugar.parcelas.set(k, im);
             indices.forEach((i, j) => { im.setMatrixAt(j, items[i].m); lugar[i] = { mesh: im, indice: j }; });
             im.castShadow = !!opciones.sombra;
             im.receiveShadow = !!opciones.recibe;
@@ -2819,13 +3139,56 @@ class RealWorldSim {
 
     esconderLoLejano() {
         const ahora = performance.now();
-        if (!this.parcelasChicas || ahora - (this.ultimoLejano || 0) < 400) return;
+        if ((!this.parcelasChicas && !this.parcelasLod) || ahora - (this.ultimoLejano || 0) < 400) return;
         this.ultimoLejano = ahora;
         const p = this.player.position;
-        for (const { im, lejos } of this.parcelasChicas) {
+        for (const { im, lejos } of this.parcelasChicas || []) {
             const c = im.boundingSphere;
             im.visible = Math.hypot(c.center.x - p.x, c.center.z - p.z) - c.radius < lejos;
         }
+        // Arboles: los de verdad de cerca; los de antes (conos), solo de lejos,
+        // donde la niebla ya no deja ver la diferencia y los de verdad costarian
+        // millones de triangulos. En calidad baja, los de verdad llegan menos lejos.
+        const baja = this.calidad && this.calidad.nivel === 0;
+        for (const L of this.parcelasLod || []) {
+            const cerca = Math.hypot(L.cx - p.x, L.cz - p.z) - L.r < (baja ? L.lod * 0.6 : L.lod);
+            for (const im of L.reales) im.visible = cerca;
+            for (const im of L.viejas) im.visible = !cerca;
+        }
+    }
+
+    // Planta copias del modelo de verdad `clave` en parcelas (las mismas que
+    // repartirEnParcelas, del mismo lado) y esconde las formas de esas parcelas.
+    //   items: [{ x, z, m }] con la matriz para el modelo de verdad (m)
+    //   op.viejas: lista de `lugar.parcelas` (Map) de las formas a reemplazar
+    //   op.lado, op.sombra, op.lejos (no se dibuja mas lejos), op.lod (de lejos vuelven las formas)
+    //   op.enlazar: las instancias quedan en el mismo orden que las viejas (ramas que se levantan)
+    plantarReales(clave, items, op = {}) {
+        const AR = window.ArenaReal;
+        if (!AR || !items.length) return;
+        AR.pieza(clave).then(p => {
+            const lado = op.lado || 250, grupos = new Map();
+            items.forEach((it, i) => {
+                const k = Math.floor((it.x + 700) / lado) * 100 + Math.floor((it.z + 700) / lado);
+                if (!grupos.has(k)) grupos.set(k, []);
+                grupos.get(k).push(i);
+            });
+            const cero = new THREE.Matrix4().makeScale(0, 0, 0);
+            for (const [k, indices] of grupos) {
+                const ims = AR.plantar(p, indices.map(i => items[i].oculto && items[i].oculto() ? cero : items[i].m), this.scene, { sombra: op.sombra, recibe: op.recibe });
+                const viejas = (op.viejas || []).map(mapa => mapa.get(k)).filter(Boolean);
+                for (const v of viejas) v.userData.reales = (v.userData.reales || []).concat(ims);
+                if (op.lod) {
+                    const c = ims[0].boundingSphere;
+                    (this.parcelasLod = this.parcelasLod || []).push({ reales: ims, viejas, cx: c.center.x, cz: c.center.z, r: c.radius, lod: op.lod });
+                } else {
+                    for (const v of viejas) { v.visible = false; v.userData.fuera = true; }
+                    if (this.parcelasChicas) this.parcelasChicas = this.parcelasChicas.filter(e => !viejas.includes(e.im));
+                    if (op.lejos) for (const im of ims) (this.parcelasChicas = this.parcelasChicas || []).push({ im, lejos: op.lejos });
+                }
+            }
+            this.ultimoLejano = 0;   // que se acomode ya
+        }).catch(e => console.warn('ArenaReal:', clave, e));
     }
 
     // ─────────────────────────────────────────────
@@ -2845,6 +3208,7 @@ class RealWorldSim {
         const pineLeavesMat = mr ? mr.copaPino : new THREE.MeshStandardMaterial({ color: 0x2d5a27 });
 
         const tipos = { trunk: [], leaves: [], pineTrunk: [], pineLeaves: [] };
+        const reales = { pino: [], arbol: [] };   // donde va cada arbol de verdad (reales.js)
 
         const dummy = new THREE.Object3D();
         let reg = 0, pine = 0;
@@ -2880,11 +3244,33 @@ class RealWorldSim {
             const tree = { type: 'tree', x, z, r: 0.8, h: h, isPine: isPine, base: base + 0.3 };
             this.forestData.push(tree);
             this.addToSpatialHash(x, z, tree);
+            // El arbol de verdad, del mismo alto que el de formas (tronco + copa).
+            // El giro sale de la posicion y no de azar(): el orden de azar() no se toca.
+            const giro = (Math.sin(x * 12.9898 + z * 78.233) * 43758.5453 % 1) * Math.PI * 2;
+            const alto = isPine ? h + 1.6 : h + 9;
+            reales[isPine ? 'pino' : 'arbol'].push({ x, z, alto, giro, base });
         }
-        this.repartirEnParcelas(trunkGeo, trunkMat, tipos.trunk);
-        this.repartirEnParcelas(leavesGeo, leavesMat, tipos.leaves);
-        this.repartirEnParcelas(pineTrunkGeo, trunkMat, tipos.pineTrunk, { sombra: true });
-        this.repartirEnParcelas(pineLeavesGeo, pineLeavesMat, tipos.pineLeaves, { sombra: true });
+        // Parcelas de 100 m (no de 250): los arboles de verdad solo se dibujan
+        // cerca y cada parcela se cambia entera por su version de formas de lejos.
+        const P = { lado: 100 };
+        const tronco = this.repartirEnParcelas(trunkGeo, trunkMat, tipos.trunk, P);
+        const copa = this.repartirEnParcelas(leavesGeo, leavesMat, tipos.leaves, P);
+        const troncoPino = this.repartirEnParcelas(pineTrunkGeo, trunkMat, tipos.pineTrunk, { sombra: true, ...P });
+        const copaPino = this.repartirEnParcelas(pineLeavesGeo, pineLeavesMat, tipos.pineLeaves, { sombra: true, ...P });
+        if (window.ArenaReal) {
+            const AR = window.ArenaReal;
+            // las medidas del modelo se conocen recien cuando llega: la matriz se arma ahi
+            const armar = (clave, lista, ancho, viejas) => AR.pieza(clave).then(p => {
+                const q = new THREE.Quaternion(), Y = new THREE.Vector3(0, 1, 0);
+                const items = lista.map(t => {
+                    const ky = t.alto / p.tam.y, kx = ky * ancho;
+                    return { x: t.x, z: t.z, m: new THREE.Matrix4().compose(new THREE.Vector3(t.x, t.base, t.z), q.setFromAxisAngle(Y, t.giro), new THREE.Vector3(kx, ky, kx)) };
+                });
+                this.plantarReales(clave, items, { lado: 100, viejas, sombra: true, recibe: false, lod: 230 });
+            }).catch(() => {});
+            armar('pino', reales.pino, 0.6, [troncoPino.parcelas, copaPino.parcelas]);
+            armar('arbol', reales.arbol, 0.85, [tronco.parcelas, copa.parcelas]);
+        }
     }
 
     // ─────────────────────────────────────────────
@@ -2912,6 +3298,8 @@ class RealWorldSim {
         const twigGeo = new THREE.CylinderGeometry(0.04, 0.04, 1, 6);
         const twigMat = mr ? mr.ramita : new THREE.MeshStandardMaterial({ color: 0x4a3a2a, roughness: 1 });
         const ramas = [];
+        // donde va cada cosa de verdad (reales.js) y las parcelas de formas que reemplaza
+        const reales = { arbusto: [], flores: [], rama: [] }, viejas = { arbusto: [], flores: [] };
 
         const dummy = new THREE.Object3D();
 
@@ -2931,8 +3319,9 @@ class RealWorldSim {
                 dummy.rotation.set(0, azar() * Math.PI, 0);
                 dummy.updateMatrix();
                 lista.push({ x, z, m: dummy.matrix.clone() });
+                reales.arbusto.push({ x, z, y: alturaTerreno(x, z) - 0.1, ancho: 2 * s, giro: dummy.rotation.y });
             }
-            this.repartirEnParcelas(bushGeo, bushMats[i], lista, { lejos: 260 });
+            viejas.arbusto.push(this.repartirEnParcelas(bushGeo, bushMats[i], lista, { lejos: 260 }).parcelas);
         }
 
         // Place Flowers
@@ -2951,8 +3340,9 @@ class RealWorldSim {
                 dummy.rotation.set(azar() * Math.PI, azar() * Math.PI, azar() * Math.PI);
                 dummy.updateMatrix();
                 lista.push({ x, z, m: dummy.matrix.clone() });
+                reales.flores.push({ x, z, y: alturaTerreno(x, z) - 0.02, alto: 0.25 + s * 0.5, giro: dummy.rotation.y * 2 });
             }
-            this.repartirEnParcelas(flowerGeo, flowerMats[i], lista, { lejos: 120 });
+            viejas.flores.push(this.repartirEnParcelas(flowerGeo, flowerMats[i], lista, { lejos: 120 }).parcelas);
         }
 
         // Place Twigs
@@ -2969,6 +3359,7 @@ class RealWorldSim {
             dummy.rotation.set(Math.PI / 2, azar() * Math.PI, azar() * 0.5);
             dummy.updateMatrix();
             ramas.push({ x, z, m: dummy.matrix.clone() });
+            reales.rama.push({ x, z, y: alturaTerreno(x, z) + 0.01, largo: s, giro: dummy.rotation.y * 2, i });
 
             // Store metadata for picking up
             this.environmentMeshData.twigs.push({ x, z, originalIndex: i, collected: false });
@@ -2978,6 +3369,24 @@ class RealWorldSim {
         const lugares = this.repartirEnParcelas(twigGeo, twigMat, ramas, { lejos: 120 });
         this.environmentMeshData.twigs.forEach((t, i) => { t.mesh = lugares[i].mesh; t.indice = lugares[i].indice; });
         this.twigInst = true;
+
+        // Los de verdad (reales.js): arbustos y flores de Quaternius, ramas secas
+        // de Poly Haven. Cada uno del tamaño del de formas, en el mismo lugar.
+        if (window.ArenaReal) {
+            const AR = window.ArenaReal, q = new THREE.Quaternion(), Y = new THREE.Vector3(0, 1, 0);
+            const mat = (x, y, z, giro, k) => new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), q.setFromAxisAngle(Y, giro), new THREE.Vector3(k, k, k));
+            AR.pieza('arbusto').then(p => this.plantarReales('arbusto',
+                reales.arbusto.map(b => ({ x: b.x, z: b.z, m: mat(b.x, b.y, b.z, b.giro, b.ancho / Math.max(p.tam.x, p.tam.z)) })),
+                { viejas: viejas.arbusto, lejos: 260 })).catch(() => {});
+            AR.pieza('flores').then(p => this.plantarReales('flores',
+                reales.flores.map(f => ({ x: f.x, z: f.z, m: mat(f.x, f.y, f.z, f.giro, f.alto / p.tam.y) })),
+                { viejas: viejas.flores, lejos: 120 })).catch(() => {});
+            const twigs = this.environmentMeshData.twigs;
+            AR.pieza('rama').then(p => this.plantarReales('rama',
+                reales.rama.map(r => ({ x: r.x, z: r.z, oculto: () => twigs[r.i].collected,
+                    m: mat(r.x, r.y, r.z, r.giro, r.largo / Math.max(p.tam.x, p.tam.y, p.tam.z)) })),
+                { viejas: [lugares.parcelas], lejos: 120 })).catch(() => {});
+        }
     }
 
     // ─────────────────────────────────────────────
@@ -3043,6 +3452,7 @@ class RealWorldSim {
         const mesh = (type === 'rabbit' ? this.createRabbit() : this.createDeer());
         // un animal son siete u ocho piezas quietas entre si: fundido es una
         Personaje.fundir(mesh);
+        this.vestirAnimal(mesh, type);
         mesh.position.set(x, alturaTerreno(x, z), z);
         this.scene.add(mesh);
         this.animals.push({
@@ -3053,6 +3463,41 @@ class RealWorldSim {
             radius: (type === 'rabbit' ? 0.4 : 0.8),
             height: (type === 'rabbit' ? 0.5 : 1.6)
         });
+    }
+
+    // El animal de verdad: conejo (Poly by Google) y ciervo o ciervo macho con
+    // huesos y animaciones (Quaternius). El grupo de formas sigue siendo el que
+    // se mueve, choca y se caza; el modelo va adentro, mirando a +Z (para donde camina).
+    vestirAnimal(mesh, type) {
+        const AR = window.ArenaReal;
+        if (!AR) return;
+        if (type === 'rabbit') {
+            this.vestir(mesh, 'conejo', { eje: 'max', ejeModelo: 'z', tam: 0.42, base: true });
+            return;
+        }
+        AR.animal(Math.random() < 0.45 ? 'ciervoMacho' : 'ciervo', 1.75).then(A => {
+            if (!mesh.parent) return;   // lo cazaron antes de que llegara
+            mesh.traverse(o => { if (o.isMesh) o.visible = false; });
+            A.raiz.rotation.y = 0;
+            mesh.add(A.raiz);
+            mesh.userData.anim = A;
+            A.mixer.setTime(Math.random() * 3);
+        }).catch(e => console.warn('ArenaReal: ciervo', e));
+    }
+
+    // Las animaciones de los ciervos de verdad: solo los que se ven y estan cerca.
+    animarAnimalesReales(dt) {
+        const yo = this.player.position;
+        for (const a of this.animals) {
+            const A = a.mesh.userData.anim;
+            if (!A || !a.mesh.visible) continue;
+            const p = a.mesh.position;
+            if (Math.abs(p.x - yo.x) > 110 || Math.abs(p.z - yo.z) > 110) continue;
+            if (a.state === 'fleeing') A.animar('Gallop', 1.1);
+            else if (a.state === 'moving') A.animar('Walk', 1.2);
+            else A.animar((Math.floor(p.x) & 1) ? 'Eating' : 'Idle', 1);
+            A.mixer.update(dt);
+        }
     }
 
     updateAnimalSpawning(dt) {
@@ -3341,6 +3786,7 @@ class RealWorldSim {
         // ── 2. Global World State (Always Update) ───────
         this.updateSurvival(dt);
         this.updateAnimals(dt);
+        this.animarAnimalesReales(dt);
         this.updateAnimalSpawning(dt);
         this.updateProjectiles(dt);
         this.updateDayNight(dt);
@@ -4026,6 +4472,7 @@ class RealWorldSim {
 
     loop() {
         this.update();
+        this.moverBrazosFP();
         if (this.red) this.red.cuadro();
         this.esconderLoLejano();
         this.medirCalidad();
@@ -4222,6 +4669,8 @@ class RealWorldSim {
         // juntaban cientos clavadas en el pasto. Fundida es una sola.
         Personaje.fundir(projGroup);
         projGroup.traverse(c => { if (c.isMesh) { c.castShadow = false; } });
+        // la flecha y la lanza de verdad, apuntando a -Z como las de antes
+        if (window.ArenaReal) this.vestir(projGroup, item.type === 'Bow' ? 'flecha' : 'lanza', { eje: 'z', ejeModelo: 'y', giro: [-Math.PI / 2, 0, 0] });
         return projGroup;
     }
 

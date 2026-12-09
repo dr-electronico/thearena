@@ -251,13 +251,36 @@ class RedArena {
                 p.position.set(Math.cos(a) * 0.55, 0.06, Math.sin(a) * 0.55);
                 g.add(p);
             }
-            const llama = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.9, 8),
+            let llama = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.9, 8),
                 new THREE.MeshBasicMaterial({ color: 0xff8a1f, transparent: true, opacity: 0.85 }));
             llama.position.y = 0.55;
-            const nucleo = new THREE.Mesh(new THREE.ConeGeometry(0.15, 0.55, 8),
+            let nucleo = new THREE.Mesh(new THREE.ConeGeometry(0.15, 0.55, 8),
                 new THREE.MeshBasicMaterial({ color: 0xffe066 }));
             nucleo.position.y = 0.42;
             g.add(llama, nucleo);
+            // Con reales.js: fogon de piedras y lena de verdad, y llamas de sprites
+            const AR = window.ArenaReal;
+            if (AR) {
+                const fuera = g.children.slice();
+                llama = AR.llama(0.8, 1.2, 4); llama.position.y = 0.1;
+                nucleo = AR.llama(0.4, 0.6, 2, 0x8a6a34); nucleo.position.y = 0.1;
+                g.add(llama, nucleo);
+                Promise.all([AR.pieza('fogon'), AR.pieza('rama')]).then(([pf, pr]) => {
+                    for (const o of fuera) o.visible = false;
+                    const anillo = AR.copia(pf);
+                    anillo.scale.setScalar(1.4 / Math.max(pf.tam.x, pf.tam.z));
+                    g.add(anillo);
+                    const kr = 0.9 / Math.max(pr.tam.x, pr.tam.y, pr.tam.z);
+                    for (let i = 0; i < 4; i++) {
+                        const r = AR.copia(pr), palo = new THREE.Group();
+                        palo.add(r); palo.scale.setScalar(kr);
+                        palo.rotation.order = 'YXZ';   // la rama viene a lo largo de Z: se gira y se inclina
+                        palo.rotation.set(0.45, i * Math.PI / 2, 0);
+                        palo.position.y = 0.05;
+                        g.add(palo);
+                    }
+                }).catch(() => {});
+            }
             g.position.set(x, y, z);
             this.juego.scene.add(g);
             this.fogatas.set(id, { g, llama, nucleo, x, y, z });
