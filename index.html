@@ -1306,6 +1306,60 @@
                 /* Hide sidebar on smaller widths to avoid overlap */
             }
         }
+        /* ── CELULAR (html.lau-cel, de tactil.js): interfaz compacta; deja libre el joystick (abajo-izq) y los botones (abajo-der) ── */
+        html.lau-cel #overlay { padding: 8px 12px; }
+        html.lau-cel .logo-subtitle { font-size: 10px; letter-spacing: 4px; margin-bottom: 2px; }
+        html.lau-cel h1 { font-size: 30px; letter-spacing: 6px; margin-bottom: 2px; }
+        html.lau-cel .tagline { font-size: 10px; letter-spacing: 3px; margin-bottom: 6px; }
+        html.lau-cel .creditos-sonidos, html.lau-cel .creditos-modelos { display: none; }
+        html.lau-cel .sep { margin: 4px 0 8px; }
+        html.lau-cel .btn-main-menu { padding: 7px 20px; margin: 6px 0; font-size: 12px; }
+        html.lau-cel .char-cards { gap: 10px; margin-bottom: 8px; }
+        html.lau-cel .char-card { width: 110px; padding: 8px 8px; }
+        html.lau-cel .char-avatar { transform: scale(.6); margin: -14px 0; }
+        html.lau-cel .char-desc { display: none; }
+        html.lau-cel .step-label { font-size: 10px; margin-bottom: 6px; }
+        html.lau-cel .btn { padding: 9px 26px; font-size: 12px; letter-spacing: 2px; }
+        html.lau-cel .mode-cards { height: 130px; margin-top: 8px; }
+        html.lau-cel .mode-desc { display: none; }
+        html.lau-cel .customize-container { height: calc(100vh - 110px); margin-top: 6px; gap: 10px; }
+        html.lau-cel .preview-pane { min-width: 130px; }
+        html.lau-cel #hud { display: none !important; }
+        html.lau-cel #camBadge { display: none !important; }
+        html.lau-cel #botones-partida { top: calc(6px + env(safe-area-inset-top)); left: calc(8px + env(safe-area-inset-left)); gap: 5px; }
+        html.lau-cel #botones-partida button { padding: 4px 9px; font-size: 11px; }
+        html.lau-cel #minimap-wrap { top: calc(6px + env(safe-area-inset-top)); right: calc(8px + env(safe-area-inset-right)); width: 84px; height: 84px; border-width: 1.5px; }
+        html.lau-cel #minimap { width: 84px; height: 84px; }
+        html.lau-cel #minimap-label { display: none !important; }
+        html.lau-cel #minimap-north { top: calc(8px + env(safe-area-inset-top)); right: calc(8px + env(safe-area-inset-right) + 38px); font-size: 8px; }
+        html.lau-cel #survival-hud { bottom: auto; top: calc(40px + env(safe-area-inset-top)); left: calc(8px + env(safe-area-inset-left)); gap: 3px; }
+        html.lau-cel #player-identity-hud { display: none; }
+        html.lau-cel .stat-row { gap: 4px; }
+        html.lau-cel .stat-icon { width: 14px; font-size: 11px; }
+        html.lau-cel .stat-bar-bg { width: 80px; height: 6px; }
+        html.lau-cel .stat-val { font-size: 9px; min-width: 20px; }
+        html.lau-cel #inventory-hud { bottom: calc(6px + env(safe-area-inset-bottom)); gap: 3px; }
+        html.lau-cel .inv-slot { width: 38px; height: 38px; gap: 1px; border-radius: 6px; }
+        html.lau-cel .inv-slot-icon { font-size: 16px; }
+        html.lau-cel .inv-slot-name { display: none; }
+        html.lau-cel .inv-slot-num { font-size: 7px; top: 1px; left: 3px; }
+        html.lau-cel #pickup-hint { bottom: 54px; font-size: 12px; padding: 5px 10px; }
+        html.lau-cel #charge-wrap { bottom: 62px; width: 140px; }
+        html.lau-cel #death-text { font-size: 36px; }
+        html.lau-cel #countdown-number { font-size: 80px; }
+        html.lau-cel .lau-tabs { gap: 4px; margin: 2px 0; }
+        html.lau-cel .lau-tab, html.lau-cel .lau-tabs button { padding: 3px 8px; font-size: 10px; }
+        html.lau-cel .lau-creditos { margin: 0; font-size: 10px; }
+        html.lau-cel .mode-icon { font-size: 26px; margin-bottom: 2px; }
+        html.lau-cel .mode-name { font-size: 12px; letter-spacing: 1px; }
+        html.lau-cel .mode-card { padding: 8px 6px; }
+        html.lau-cel #player-name-input { font-size: 14px; padding: 8px 12px; margin-bottom: 8px; }
+        html.lau-cel .name-input-wrap { margin: 0 0 6px; }
+        html.lau-cel .logo-subtitle { display: none; }
+        html.lau-cel .modos-arena .mode-card { min-width: 110px; max-width: 130px; min-height: 90px; padding: 8px 6px; }
+        html.lau-cel .modos-arena .mode-name { font-size: 12px; }
+        html.lau-cel .modos-arena { height: auto; gap: 4px; }
+        html.lau-cel .mode-cards { height: auto; }
     </style>
 </head>
 
